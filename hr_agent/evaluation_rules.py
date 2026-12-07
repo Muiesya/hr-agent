@@ -48,6 +48,8 @@ _EN_NEGATIVE_BEFORE = re.compile(
     r"|\b(?:never|cannot|can't|unable\s+to)\s+(?:have\s+used|use|used|work\s+with|know|apply|develop\s+with)\s*"
     r"|\b(?:did|do|does|have|has|had)\s+(?:not|n't)\s+(?:have|use|used|know|work\s+with)\s*"
     r"|\b(?:don't|doesn't|didn't|haven't|hasn't|hadn't)\s+(?:have|use|used|know|work\s+with)\s*|\bnot\s+(?:familiar|proficient|experienced)\s+(?:with|in)\s*"
+    r"|\bnot\s+(?:used|use|using)\s*"
+    r"|\bno\s*$"
     r"|\b(?:lack|lacks|lacking)\s+(?:(?:any|prior)\s+)?"
     r"(?:experience|knowledge|skills?)\s+(?:with|in)\s*"
     r"|\b(?:lack|lacks|lacking)\s*)$",

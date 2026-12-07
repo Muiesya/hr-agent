@@ -1,0 +1,447 @@
+erDiagram
+  agent_task_steps {
+    bigint org_id PK,FK
+    bigint task_id PK,FK
+    text step_key PK
+    integer attempt PK
+    text status
+    text idempotency_key
+    text output_ref
+    text error_code
+    timestamp_with_time_zone next_retry_at
+    timestamp_with_time_zone started_at
+    timestamp_with_time_zone finished_at
+  }
+  agent_tasks {
+    bigint org_id PK,FK
+    bigint id PK
+    bigint application_id FK
+    text task_key
+    text status
+    integer generation
+    timestamp_with_time_zone created_at
+  }
+  application_decisions {
+    bigint org_id PK,FK
+    bigint id PK
+    bigint application_id FK
+    bigint run_id FK
+    bigint review_id FK
+    bigint reviewer_id FK
+    text request_key
+    text decision
+    text reason
+    timestamp_with_time_zone decided_at
+  }
+  application_requirement_assessments {
+    bigint org_id PK,FK
+    bigint run_id PK,FK
+    bigint application_id FK
+    bigint job_id FK
+    integer job_version FK
+    bigint requirement_id PK,FK
+    text result
+    text reason
+    bigint primary_evidence_id FK
+  }
+  application_resumes {
+    bigint org_id PK,FK
+    bigint application_id PK,FK
+    bigint candidate_id FK
+    bigint resume_id PK,FK
+  }
+  applications {
+    bigint org_id PK,FK
+    bigint id PK
+    bigint job_id FK
+    bigint candidate_id FK
+    timestamp_with_time_zone withdrawn_at
+  }
+  audit_logs {
+    bigint org_id PK,FK
+    bigint id PK
+    text actor_kind
+    bigint actor_user_id FK
+    text object_type
+    text object_ref
+    text action
+    text reason
+    jsonb before_values
+    jsonb after_values
+    timestamp_with_time_zone occurred_at
+  }
+  candidate_identity_keys {
+    bigint org_id PK,FK
+    text kind PK
+    text match_key PK
+    bigint candidate_id FK
+  }
+  candidate_merge_events {
+    bigint org_id PK,FK
+    bigint id PK
+    bigint source_candidate_id FK
+    bigint target_candidate_id FK
+    bigint reviewer_id FK
+    text decision
+    text reason
+    timestamp_with_time_zone decided_at
+  }
+  candidate_processing_records {
+    bigint org_id PK,FK
+    bigint resume_id PK,FK
+    integer attempt PK
+    text status
+    text parser_version
+    text parsed_object_key
+    text error_code
+  }
+  candidate_sources {
+    bigint org_id PK,FK
+    bigint id PK
+    bigint candidate_id FK
+    text channel
+    text submission_key
+    timestamp_with_time_zone collected_at
+    text purpose
+    text processing_basis
+  }
+  candidates {
+    bigint org_id PK,FK
+    bigint id PK
+    text display_name
+    timestamp_with_time_zone created_at
+  }
+  communication_accounts {
+    bigint org_id PK,FK
+    bigint id PK
+    text provider
+    text external_key
+    text credential_ref
+    boolean active
+  }
+  communication_messages {
+    bigint org_id PK,FK
+    bigint id PK
+    bigint account_id FK
+    bigint thread_id FK
+    bigint action_id FK
+    text external_message_key
+    text direction
+    text body_object_key
+    timestamp_with_time_zone archived_at
+  }
+  communication_threads {
+    bigint org_id PK,FK
+    bigint id PK
+    bigint application_id FK
+    bigint account_id FK
+    text mode
+  }
+  data_erasure_requests {
+    bigint org_id PK,FK
+    bigint id PK
+    bigint candidate_id FK
+    text status
+    timestamp_with_time_zone requested_at
+    timestamp_with_time_zone completed_at
+    jsonb result_summary
+  }
+  evaluation_dimension_scores {
+    bigint org_id PK,FK
+    bigint id PK
+    bigint run_id FK
+    bigint application_id FK
+    bigint job_id FK
+    integer job_version FK
+    bigint dimension_id FK
+    text status
+    numeric score
+    text rationale
+    text limitations
+    bigint primary_evidence_id FK
+  }
+  evaluation_review_scores {
+    bigint org_id PK,FK
+    bigint review_id PK,FK
+    bigint score_id PK,FK
+    bigint run_id FK
+    bigint application_id FK
+    numeric revised_score
+    bigint evidence_id FK
+    text reason
+  }
+  evaluation_reviews {
+    bigint org_id PK,FK
+    bigint id PK
+    bigint run_id FK
+    bigint application_id FK
+    bigint job_id FK
+    integer job_version FK
+    bigint reviewer_id FK
+    text decision
+    text reason
+    timestamp_with_time_zone reviewed_at
+  }
+  evaluation_runs {
+    bigint org_id PK,FK
+    bigint id PK
+    bigint application_id FK
+    bigint job_id FK
+    integer job_version FK
+    text run_key
+    text evaluator_version
+    jsonb input_snapshot
+    text output_object_key
+    text status
+    timestamp_with_time_zone created_at
+  }
+  evidence_items {
+    bigint org_id PK,FK
+    bigint id PK
+    bigint application_id FK
+    bigint resume_id FK
+    bigint response_id FK
+    bigint reviewer_id FK
+    jsonb locator
+    text excerpt
+  }
+  hr_feedback_events {
+    bigint org_id PK,FK
+    bigint id PK
+    bigint run_id FK
+    bigint review_id FK
+    bigint user_id FK
+    timestamp_with_time_zone recorded_at
+  }
+  hr_preference_profiles {
+    bigint org_id PK,FK
+    bigint id PK
+    bigint user_id FK
+    bigint job_id FK
+    integer job_version FK
+    integer version
+    timestamp_with_time_zone confirmed_at
+  }
+  hr_preference_weights {
+    bigint org_id PK,FK
+    bigint profile_id PK,FK
+    bigint job_id FK
+    integer job_version FK
+    bigint dimension_id PK,FK
+    numeric weight
+  }
+  job_evaluation_dimensions {
+    bigint org_id PK,FK
+    bigint job_id PK,FK
+    integer job_version PK,FK
+    bigint id PK
+    text name
+    text rubric
+    numeric weight
+  }
+  job_requirements {
+    bigint org_id PK,FK
+    bigint job_id PK,FK
+    integer job_version PK,FK
+    bigint id PK
+    text kind
+    text description
+    boolean key_evidence
+  }
+  job_versions {
+    bigint org_id PK,FK
+    bigint job_id PK,FK
+    integer version PK
+    text title
+    text jd
+    integer openings
+    numeric salary_min
+    numeric salary_max
+    timestamp_with_time_zone published_at
+  }
+  jobs {
+    bigint org_id PK,FK
+    bigint id PK
+    text status
+    timestamp_with_time_zone created_at
+  }
+  org_memberships {
+    bigint org_id PK,FK
+    bigint user_id PK,FK
+    text role
+    boolean active
+  }
+  organizations {
+    bigint id PK
+    text name
+  }
+  outbound_actions {
+    bigint org_id PK,FK
+    bigint id PK,FK
+    bigint thread_id FK
+    text intention_key
+    integer version
+    text mode
+    text recipient
+    text body
+    text status
+    bigint approval_id FK
+    text provider_receipt
+  }
+  outbound_approvals {
+    bigint org_id PK,FK
+    bigint id PK
+    bigint action_id FK
+    bigint approver_id FK
+    text decision
+    timestamp_with_time_zone decided_at
+  }
+  preference_adjustment_proposals {
+    bigint org_id PK,FK
+    bigint id PK
+    bigint profile_id FK
+    jsonb proposed_weights
+    text status
+    text reason
+  }
+  recommendation_batches {
+    bigint org_id PK,FK
+    bigint id PK
+    bigint job_id FK
+    integer job_version FK
+    bigint profile_id FK
+    jsonb weight_snapshot
+    timestamp_with_time_zone generated_at
+  }
+  recommendation_items {
+    bigint org_id PK,FK
+    bigint batch_id PK,FK
+    bigint application_id PK,FK
+    bigint run_id FK
+    bigint job_id FK
+    integer job_version FK
+    integer rank
+    jsonb report
+  }
+  requirement_evidence {
+    bigint org_id PK,FK
+    bigint run_id PK,FK
+    bigint requirement_id PK,FK
+    bigint application_id FK
+    bigint evidence_id PK,FK
+    text relationship
+  }
+  resumes {
+    bigint org_id PK,FK
+    bigint id PK
+    bigint candidate_id FK
+    bigint source_id FK
+    integer version
+    text object_key
+    text content_digest
+    timestamp_with_time_zone created_at
+  }
+  routing_decisions {
+    bigint org_id PK,FK
+    bigint id PK
+    bigint run_id FK
+    bigint application_id FK
+    bigint job_id FK
+    integer job_version FK
+    text route
+    text rule_version
+    text reason
+    bigint reviewer_id FK
+    bigint supersedes_id FK
+    text request_key
+  }
+  users {
+    bigint id PK
+    text subject_id
+  }
+  verification_requests {
+    bigint org_id PK,FK
+    bigint id PK
+    bigint application_id FK
+    text question_key
+    text question
+    text status
+  }
+  verification_responses {
+    bigint org_id PK,FK
+    bigint id PK
+    bigint request_id FK
+    bigint application_id FK
+    integer round
+    text response
+    timestamp_with_time_zone received_at
+  }
+  agent_tasks ||--o{ agent_task_steps : "org_id, task_id"
+  applications ||..o{ agent_tasks : "org_id, application_id"
+  evaluation_reviews ||..o{ application_decisions : "org_id, review_id, run_id, application_id"
+  org_memberships ||..o{ application_decisions : "org_id, reviewer_id"
+  evidence_items |o..o{ application_requirement_assessments : "org_id, application_id, primary_evidence_id"
+  job_requirements ||..o{ application_requirement_assessments : "org_id, job_id, job_version, requirement_id"
+  evaluation_runs ||..o{ application_requirement_assessments : "org_id, run_id, application_id, job_id, job_version"
+  applications ||..o{ application_resumes : "org_id, application_id, candidate_id"
+  resumes ||..o{ application_resumes : "org_id, resume_id, candidate_id"
+  candidates ||..o{ applications : "org_id, candidate_id"
+  jobs ||..o{ applications : "org_id, job_id"
+  org_memberships |o..o{ audit_logs : "org_id, actor_user_id"
+  organizations ||--o{ audit_logs : "org_id"
+  candidates ||..o{ candidate_identity_keys : "org_id, candidate_id"
+  org_memberships ||..o{ candidate_merge_events : "org_id, reviewer_id"
+  candidates ||..o{ candidate_merge_events : "org_id, source_candidate_id"
+  candidates ||..o{ candidate_merge_events : "org_id, target_candidate_id"
+  resumes ||--o{ candidate_processing_records : "org_id, resume_id"
+  candidates ||..o{ candidate_sources : "org_id, candidate_id"
+  organizations ||--o{ candidates : "org_id"
+  organizations ||--o{ communication_accounts : "org_id"
+  outbound_actions |o..o{ communication_messages : "org_id, action_id, thread_id"
+  communication_threads ||..o{ communication_messages : "org_id, thread_id, account_id"
+  communication_accounts ||..o{ communication_threads : "org_id, account_id"
+  applications ||..o{ communication_threads : "org_id, application_id"
+  candidates |o..o{ data_erasure_requests : "org_id, candidate_id"
+  organizations ||--o{ data_erasure_requests : "org_id"
+  evidence_items |o..o{ evaluation_dimension_scores : "org_id, application_id, primary_evidence_id"
+  job_evaluation_dimensions ||..o{ evaluation_dimension_scores : "org_id, job_id, job_version, dimension_id"
+  evaluation_runs ||..o{ evaluation_dimension_scores : "org_id, run_id, application_id, job_id, job_version"
+  evidence_items ||..o{ evaluation_review_scores : "org_id, application_id, evidence_id"
+  evaluation_reviews ||..o{ evaluation_review_scores : "org_id, review_id, run_id, application_id"
+  evaluation_dimension_scores ||..o{ evaluation_review_scores : "org_id, score_id, run_id, application_id"
+  org_memberships ||..o{ evaluation_reviews : "org_id, reviewer_id"
+  evaluation_runs ||..o{ evaluation_reviews : "org_id, run_id, application_id, job_id, job_version"
+  applications ||..o{ evaluation_runs : "org_id, application_id, job_id"
+  job_versions ||..o{ evaluation_runs : "org_id, job_id, job_version"
+  applications ||..o{ evidence_items : "org_id, application_id"
+  application_resumes |o..o{ evidence_items : "org_id, application_id, resume_id"
+  verification_responses |o..o{ evidence_items : "org_id, response_id, application_id"
+  org_memberships |o..o{ evidence_items : "org_id, reviewer_id"
+  evaluation_reviews ||..o| hr_feedback_events : "org_id, review_id, run_id, user_id"
+  job_versions ||..o{ hr_preference_profiles : "org_id, job_id, job_version"
+  org_memberships ||..o{ hr_preference_profiles : "org_id, user_id"
+  job_evaluation_dimensions ||..o{ hr_preference_weights : "org_id, job_id, job_version, dimension_id"
+  hr_preference_profiles ||..o{ hr_preference_weights : "org_id, profile_id, job_id, job_version"
+  job_versions ||--o{ job_evaluation_dimensions : "org_id, job_id, job_version"
+  job_versions ||--o{ job_requirements : "org_id, job_id, job_version"
+  jobs ||--o{ job_versions : "org_id, job_id"
+  organizations ||--o{ jobs : "org_id"
+  organizations ||--o{ org_memberships : "org_id"
+  users ||--o{ org_memberships : "user_id"
+  outbound_approvals |o..o| outbound_actions : "org_id, id, approval_id"
+  communication_threads ||..o{ outbound_actions : "org_id, thread_id"
+  outbound_actions ||..o| outbound_approvals : "org_id, action_id"
+  org_memberships ||..o{ outbound_approvals : "org_id, approver_id"
+  hr_preference_profiles ||..o{ preference_adjustment_proposals : "org_id, profile_id"
+  job_versions ||..o{ recommendation_batches : "org_id, job_id, job_version"
+  hr_preference_profiles |o..o{ recommendation_batches : "org_id, profile_id, job_id, job_version"
+  recommendation_batches ||..o{ recommendation_items : "org_id, batch_id, job_id, job_version"
+  evaluation_runs ||..o{ recommendation_items : "org_id, run_id, application_id, job_id, job_version"
+  evidence_items ||..o{ requirement_evidence : "org_id, application_id, evidence_id"
+  application_requirement_assessments ||..o{ requirement_evidence : "org_id, run_id, requirement_id, application_id"
+  candidate_sources ||..o{ resumes : "org_id, source_id, candidate_id"
+  org_memberships |o..o{ routing_decisions : "org_id, reviewer_id"
+  evaluation_runs ||..o{ routing_decisions : "org_id, run_id, application_id, job_id, job_version"
+  routing_decisions |o..o{ routing_decisions : "org_id, supersedes_id, run_id"
+  applications ||..o{ verification_requests : "org_id, application_id"
+  verification_requests ||..o{ verification_responses : "org_id, request_id, application_id"

@@ -1,6 +1,6 @@
 import pytest
 
-from hr_agent.evaluation_rules import Evidence, determine_hard
+from hr_agent.evaluation_rules import Evidence, EvaluationError, determine_hard
 
 
 RULE = {
@@ -77,7 +77,7 @@ def test_rule_terms_are_normalized_before_duplicate_validation():
         },
     }
 
-    with pytest.raises(Exception) as error:
+    with pytest.raises(EvaluationError) as error:
         determine_hard(invalid, [])
 
-    assert getattr(error.value, "code", None) == "invalid_job_rule"
+    assert error.value.code == "invalid_job_rule"

@@ -40,14 +40,14 @@ _ZH_NEGATIVE_BEFORE = re.compile(
 )
 _ZH_NEGATIVE_AFTER = re.compile(
     r"^\s*(?:没有|没|未曾|未|不会|不熟悉|不具备|缺乏|缺少)"
-    r"(?:\s*(?:使用过|使用|用过|用|相关经验|项目经验|工作经验|经验|技能|能力)?\s*)"
+    r"(?:\s*(?:使用过|使用|用过|用|相关经验|项目经验|工作经验|经验不足|经验|技能|能力)?\s*)"
 )
 _EN_NEGATIVE_BEFORE = re.compile(
     r"(?:\bno\s+(?:(?:prior|practical|professional|relevant)\s+)?"
     r"(?:experience|knowledge|skills?|background)\s+(?:with|in)\s*"
     r"|\b(?:never|cannot|can't|unable\s+to)\s+(?:have\s+used|use|used|work\s+with|know|apply|develop\s+with)\s*"
     r"|\b(?:did|do|does|have|has|had)\s+(?:not|n't)\s+(?:have|use|used|know|work\s+with)\s*"
-    r"|\bnot\s+(?:familiar|proficient|experienced)\s+(?:with|in)\s*"
+    r"|\b(?:don't|doesn't|didn't|haven't|hasn't|hadn't)\s+(?:have|use|used|know|work\s+with)\s*|\bnot\s+(?:familiar|proficient|experienced)\s+(?:with|in)\s*"
     r"|\b(?:lack|lacks|lacking)\s+(?:(?:any|prior)\s+)?"
     r"(?:experience|knowledge|skills?)\s+(?:with|in)\s*"
     r"|\b(?:lack|lacks|lacking)\s*)$",
@@ -63,7 +63,7 @@ _ZH_UNCERTAIN_BEFORE = re.compile(
     r"(?:不确定|不清楚|记不清|不记得|无法确认)[^。！？.!?;；\n]{0,12}$"
 )
 _ZH_POSITIVE_BEFORE = re.compile(
-    r"(?:使用过|使用了|使用|用过|用|掌握|熟悉|擅长|具备|负责|参与|开发|实现|构建|编写|维护|部署|完成|基于|采用|实践|做过|能够|可以|会使用|会用|熟练使用|熟练掌握|有|拥有)\s*$"
+    r"(?:使用过|使用了|使用|用过|用|掌握|熟悉|擅长|具备|负责|参与|开发|实现|构建|编写|维护|部署|完成|基于|采用|实践|做过|能够|可以|会|会使用|会用|熟练使用|熟练掌握|有|拥有|have|has)\s*$"
 )
 _ZH_POSITIVE_AFTER = re.compile(
     r"^\s*(?:开发|编程|程序|项目经验|工作经验|开发经验|相关经验|经验|技能|技术栈|工程师)"

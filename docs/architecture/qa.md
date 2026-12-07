@@ -10,6 +10,7 @@ GitHub Actions 工作流对 PR 和 main 的提交运行，创建两个独立的 
 | 多连接接管、派发、岗位发布和并发防重 | `database/tests/concurrent_transactions.py` |
 | PDF/DOCX、重复投递、来源保留、归并、格式失败 | `tests/test_ingest.py` |
 | 满足、不满足、缺失、争议、错误引用与快照 | `tests/test_evaluation.py`、`tests/test_routing.py` |
+| 技能列表、中英文否定、否定作用域、不确定表达、无关提及与来源冲突 | `tests/test_hard_rule_matching.py` |
 | 人工改分、审核、推荐、幂等、撤回与跨岗位权限 | `tests/test_hr_review.py` |
 | 审批、中断、回执、回调重放、有限重试和任务状态 | `tests/test_agent_tasks.py` |
 | 从候选人投递到来源文档、HR 审核及推进决定 | `tests/test_mvp_flow.py` |
@@ -21,7 +22,7 @@ GitHub Actions 工作流对 PR 和 main 的提交运行，创建两个独立的 
 python -m hr_agent.benchmark tests/fixtures/screening-baseline.json
 ```
 
-运行输出记录样例、模型替身、提示词、规则和量表版本。成功基线需通过全部样例，硬性条件判断一致率和分流一致率均为 100%，不得把缺失判为明确不满足，也不得接受错误引用或无证据的分数。结果报告包含样例 ID、期望值、实测值、失败 ID 和规则执行耗时，用于回归定位。
+当前固定合成基线包含 19 个样例，其中新增 12 个硬性条件分流边界案例。运行输出记录样例、模型替身、提示词、规则和量表版本。成功基线需通过全部样例，硬性条件判断一致率和分流一致率均为 100%，不得把缺失判为明确不满足，也不得接受错误引用或无证据的分数。结果报告包含样例 ID、期望值、实测值、失败 ID 和规则执行耗时，用于回归定位。
 
 固定数据只覆盖规则和证据验证。实用性试点需使用有授权的 HR 标注样本，对同一批材料分别测人工流程和 Agent 辅助流程的单份简历处理耗时、硬条件判断一致率和缺失误判次数。先建立基线，再由试点团队确认指标和样本规模。
 

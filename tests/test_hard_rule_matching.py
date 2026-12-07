@@ -49,6 +49,17 @@ def test_hard_rule_matches_skill_lists_and_conservatively_reads_context(field, e
     assert determine_hard(RULE, [evidence])["result"] == expected
 
 
+
+def test_english_no_skill_answer_does_not_depend_on_a_custom_reject_phrase():
+    rule = {
+        **RULE,
+        "rule_config": {**RULE["rule_config"], "reject": []},
+    }
+
+    for excerpt in ("No Python experience", "I have no Python experience."):
+        result = determine_hard(rule, [Evidence(12, "response", excerpt, "response")])
+        assert result["result"] == "unmet"
+
 def test_positive_resume_evidence_and_negative_candidate_answer_are_conflict():
     evidence = [
         Evidence(10, "skills", "Python / Pandas / Docker", "resume"),

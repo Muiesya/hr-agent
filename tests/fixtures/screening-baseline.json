@@ -614,5 +614,5 @@
       "modelValid": true
     }
   ],
-  "ruleVersion": "hard-requirement-matching-v2"
+  "ruleVersion": "evidence-aware-hard-condition-v2"
 }

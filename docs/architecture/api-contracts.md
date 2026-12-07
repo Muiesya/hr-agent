@@ -38,9 +38,11 @@
 | recommendations.get | GET /jobs/{jobId}/recommendations/{batchId} | cursor?, limit? | 200 RecommendationBatch，含推荐项分页 | 岗位 HR |
 | decisions.create | POST /applications/{applicationId}/decisions | runId, reviewId, decision, expectedVersion, reason | 201 ApplicationDecision | 对应岗位 HR |
 | threads.list | GET /applications/{applicationId}/threads | cursor?, limit? | 200 Thread[] 分页 | 对应岗位 HR |
+| threads.create | POST /applications/{applicationId}/threads | accountId, standardTopics? | 201 Thread | 对应岗位 HR |
 | threads.messages | GET /threads/{threadId}/messages | cursor?, limit? | 200 Message[] 分页 | 对应岗位 HR |
 | threads.takeover | POST /threads/{threadId}/takeovers | expectedVersion, reason | 201 Takeover，含已派发动作列表 | 对应岗位 HR |
-| outbound.draft | POST /threads/{threadId}/outbound-actions | recipient, body, mode, previousActionId? | 201 OutboundAction，不发送 | 对应岗位 HR |
+| outbound.list | GET /threads/{threadId}/outbound-actions | 无 | 200 OutboundAction[]，最近 100 条 | 对应岗位 HR |
+| outbound.draft | POST /threads/{threadId}/outbound-actions | recipient, body, mode, previousActionId?, verificationRequestId? | 201 OutboundAction，不发送 | 对应岗位 HR |
 | outbound.approve | POST /outbound-actions/{actionId}/approvals | version, decision, reason? | 201 Approval | 可审批的对应岗位 HR |
 | tasks.get | GET /tasks/{taskId} | 无 | 200 Task，含状态及检查点 | 对应岗位 HR |
 | tasks.transition | POST /tasks/{taskId}/transitions | expectedVersion, command, reason | 200 Task，或待恢复条件 | 对应岗位 HR |

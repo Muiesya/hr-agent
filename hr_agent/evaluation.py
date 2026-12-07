@@ -105,49 +105,64 @@ class EvaluationService:
         run_key = fingerprint({"key": key, "actor": actor.subject})
         with self.intake.transaction(actor.org_id) as conn:
             application = self.application(conn, actor, application_id, lock=True)
-            existing = conn.execute(
-                """SELECT id,job_version,input_snapshot FROM recruitment.evaluation_runs
-                   WHERE org_id=%s AND application_id=%s AND run_key=%s""", (actor.org_id, application_id, run_key),
+            return {"runId": str(self.persist_run(
+                conn, actor.org_id, application_id, application, version, expected_revision, run_key,
+            ))}
+
+    def create_from_task(self, org_id, application_id, version, task_id):
+        with self.intake.transaction(org_id) as conn:
+            application = conn.execute(
+                """SELECT a.job_id,a.revision,a.withdrawn_at FROM recruitment.applications a
+                   JOIN recruitment.jobs j ON (j.org_id,j.id)=(a.org_id,a.job_id)
+                   WHERE a.org_id=%s AND a.id=%s AND j.status='open' FOR UPDATE OF a""", (org_id, application_id),
             ).fetchone()
-            if existing:
-                if existing["job_version"] != version or existing["input_snapshot"].get("revision") != expected_revision:
-                    raise IntakeError(409, "idempotency_conflict")
-                return {"runId": str(existing["id"])}
-            if application["withdrawn_at"]:
+            if not application:
                 raise IntakeError(409, "invalid_transition")
-            if application["revision"] != expected_revision:
-                raise IntakeError(409, "stale_version")
-            scope = (actor.org_id, application["job_id"], version)
-            published = conn.execute(
-                """SELECT title,jd FROM recruitment.job_versions
-                   WHERE (org_id,job_id,version)=(%s,%s,%s) AND published_at IS NOT NULL""", scope,
-            ).fetchone()
-            if not published:
-                raise IntakeError(404, "resource_not_found")
-            requirements = conn.execute(
-                """SELECT id,kind,description,key_evidence,rule_config FROM recruitment.job_requirements
-                   WHERE (org_id,job_id,job_version)=(%s,%s,%s) ORDER BY id""", scope,
-            ).fetchall()
-            dimensions = conn.execute(
-                """SELECT id,name,rubric,weight::float8 AS weight FROM recruitment.job_evaluation_dimensions
-                   WHERE (org_id,job_id,job_version)=(%s,%s,%s) ORDER BY id""", scope,
-            ).fetchall()
-            if len(requirements) > 100 or len(dimensions) > 100:
-                raise IntakeError(422, "evaluation_config_limit")
-            captured = self.snapshot_evidence(conn, actor.org_id, application_id)
-            snapshot = {
-                "revision": expected_revision, "job": published, "modelVersion": self.model.version,
-                "promptVersion": PROMPT_VERSION, "ruleVersion": RULE_VERSION,
-                "requirements": requirements, "dimensions": dimensions, "evidence": captured,
-            }
-            row = conn.execute(
-                """INSERT INTO recruitment.evaluation_runs
-                   (org_id,application_id,job_id,job_version,run_key,evaluator_version,input_snapshot)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
-                (actor.org_id, application_id, application["job_id"], version, run_key,
-                 self.model.version, Jsonb(snapshot)),
-            ).fetchone()
-            return {"runId": str(row["id"])}
+            return self.persist_run(conn, org_id, application_id, application, version, None, f"screen:{task_id}")
+
+    def persist_run(self, conn, org_id, application_id, application, version, expected_revision, run_key):
+        existing = conn.execute(
+            """SELECT id,job_version,input_snapshot FROM recruitment.evaluation_runs
+               WHERE org_id=%s AND application_id=%s AND run_key=%s""", (org_id, application_id, run_key),
+        ).fetchone()
+        if existing:
+            same_revision = expected_revision is None or existing["input_snapshot"].get("revision") == expected_revision
+            if existing["job_version"] != version or not same_revision:
+                raise IntakeError(409, "idempotency_conflict")
+            return existing["id"]
+        if application["withdrawn_at"]:
+            raise IntakeError(409, "invalid_transition")
+        if expected_revision is not None and application["revision"] != expected_revision:
+            raise IntakeError(409, "stale_version")
+        scope = (org_id, application["job_id"], version)
+        published = conn.execute(
+            """SELECT title,jd FROM recruitment.job_versions
+               WHERE (org_id,job_id,version)=(%s,%s,%s) AND published_at IS NOT NULL""", scope,
+        ).fetchone()
+        if not published:
+            raise IntakeError(404, "resource_not_found")
+        requirements = conn.execute(
+            """SELECT id,kind,description,key_evidence,rule_config FROM recruitment.job_requirements
+               WHERE (org_id,job_id,job_version)=(%s,%s,%s) ORDER BY id""", scope,
+        ).fetchall()
+        dimensions = conn.execute(
+            """SELECT id,name,rubric,weight::float8 AS weight FROM recruitment.job_evaluation_dimensions
+               WHERE (org_id,job_id,job_version)=(%s,%s,%s) ORDER BY id""", scope,
+        ).fetchall()
+        if len(requirements) > 100 or len(dimensions) > 100:
+            raise IntakeError(422, "evaluation_config_limit")
+        captured = self.snapshot_evidence(conn, org_id, application_id)
+        snapshot = {
+            "revision": application["revision"], "job": published, "modelVersion": self.model.version,
+            "promptVersion": PROMPT_VERSION, "ruleVersion": RULE_VERSION,
+            "requirements": requirements, "dimensions": dimensions, "evidence": captured,
+        }
+        return conn.execute(
+            """INSERT INTO recruitment.evaluation_runs
+               (org_id,application_id,job_id,job_version,run_key,evaluator_version,input_snapshot)
+               VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+            (org_id, application_id, application["job_id"], version, run_key, self.model.version, Jsonb(snapshot)),
+        ).fetchone()["id"]
 
     def claim(self, org_id, run_id, lease):
         with self.intake.transaction(org_id) as conn:

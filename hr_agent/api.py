@@ -65,7 +65,7 @@ def request_error(code, http_status):
     )
 
 
-def create_app(service, tokens, evaluation=None, routing=None):
+def create_app(service, tokens, evaluation=None, routing=None, hr_review=None):
     app = FastAPI(title="HR Agent Intake")
     hr_scope = "/api/v1/organizations/{org_id}/jobs/{job_id}"
     public_scope = "/api/v1/public/jobs/{public_job_key}"
@@ -167,4 +167,8 @@ def create_app(service, tokens, evaluation=None, routing=None):
         from .routing_api import install_routing_routes
 
         install_routing_routes(app, routing, hr_actor)
+    if hr_review is not None:
+        from .hr_api import install_hr_routes
+
+        install_hr_routes(app, hr_review, hr_actor)
     return app

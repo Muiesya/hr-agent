@@ -1,0 +1,83 @@
+import pytest
+
+from hr_agent.evaluation_rules import Evidence, determine_hard
+
+
+RULE = {
+    "id": 1,
+    "description": "Python",
+    "rule_config": {
+        "accept": ["Python"],
+        "reject": ["No Python experience"],
+        "fields": ["skills", "work", "projects", "response", "verified"],
+    },
+}
+
+
+@pytest.mark.parametrize(
+    ("field", "excerpt", "expected"),
+    [
+        ("skills", "Python / Pandas / Docker", "met"),
+        ("skills", "Docker, Python, Pandas", "met"),
+        ("skills", "Docker、Python、Pandas", "met"),
+        ("skills", "ＰＹＴＨＯＮ / Pandas / Docker", "met"),
+        ("response", "Python", "met"),
+        ("projects", "我在项目中使用 Python 开发了数据处理脚本。", "met"),
+        ("projects", "I used Python to build a data pipeline.", "met"),
+        ("response", "我没有用过 Python", "unmet"),
+        ("response", "我没有 Python 项目经验", "unmet"),
+        ("response", "我不熟悉Python", "unmet"),
+        ("response", "I have never used Python.", "unmet"),
+        ("response", "I have no experience with Python.", "unmet"),
+        ("response", "No Python experience", "unmet"),
+        ("response", "Python is not required for this role.", "unknown"),
+        ("response", "岗位不要求 Python。", "unknown"),
+        ("response", "我不确定是否用过 Python。", "unknown"),
+        ("response", "I am not sure whether I used Python.", "unknown"),
+        ("response", "I saw Python in the job description.", "unknown"),
+        ("skills", "Pythonista community", "unknown"),
+    ],
+)
+def test_hard_rule_matches_skill_lists_and_conservatively_reads_context(field, excerpt, expected):
+    evidence = Evidence(10, field, excerpt, "synthetic")
+    assert determine_hard(RULE, [evidence])["result"] == expected
+
+
+def test_positive_resume_evidence_and_negative_candidate_answer_are_conflict():
+    evidence = [
+        Evidence(10, "skills", "Python / Pandas / Docker", "resume"),
+        Evidence(11, "response", "我没有用过 Python", "response"),
+    ]
+
+    result = determine_hard(RULE, evidence)
+
+    assert result["result"] == "conflict"
+    assert {item["id"] for item in result["citations"]} == {10, 11}
+    assert {item["relationship"] for item in result["citations"]} == {"supports", "contradicts"}
+
+
+def test_opposite_claims_inside_one_excerpt_require_manual_review():
+    evidence = [
+        Evidence(10, "response", "我使用过 Python，但我没有用过 Python。", "response"),
+    ]
+
+    result = determine_hard(RULE, evidence)
+
+    assert result["result"] == "conflict"
+    assert result["citations"] == [{"id": 10, "relationship": "contradicts"}]
+
+
+def test_rule_terms_are_normalized_before_duplicate_validation():
+    invalid = {
+        "id": 1,
+        "rule_config": {
+            "accept": ["Python"],
+            "reject": ["ＰＹＴＨＯＮ"],
+            "fields": ["skills"],
+        },
+    }
+
+    with pytest.raises(Exception) as error:
+        determine_hard(invalid, [])
+
+    assert getattr(error.value, "code", None) == "invalid_job_rule"

@@ -31,6 +31,7 @@
 | evaluations.get | GET /applications/{applicationId}/evaluations/{runId} | 无 | 200 Evaluation，包含条件和维度结果 | 对应岗位 HR |
 | evidence.get | GET /applications/{applicationId}/evidence/{evidenceId} | 无 | 200 Evidence，含授权片段和位置 | 对应岗位 HR |
 | evidence.download | GET /applications/{applicationId}/evidence/{evidenceId}/source | 无 | 200 DownloadGrant，或 410 evidence_unavailable | 对应岗位 HR 且原件可读 |
+| routing.history | GET /applications/{applicationId}/routing-decisions | cursor?, limit? | 200 当前决定、申请版本、历史分页 | 对应岗位 HR |
 | routing.override | POST /applications/{applicationId}/routing-decisions | runId, previousDecisionId, route, expectedVersion, reason | 201 RoutingDecision | 对应岗位 HR |
 | reviews.create | POST /applications/{applicationId}/reviews | runId, decision, reason, scoreRevisions? | 201 EvaluationReview | 对应岗位 HR |
 | recommendations.create | POST /jobs/{jobId}/recommendations | jobVersion, profileVersion? | 202 TaskAccepted | 岗位 HR |

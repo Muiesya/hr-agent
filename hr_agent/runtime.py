@@ -6,6 +6,7 @@ import os
 from .api import create_app
 from .auth import TokenCodec
 from .evaluation import EvaluationService
+from .hr_review import HRReviewService
 from .ingest import IntakeService
 from .model_gateway import EvaluationGateway
 from .routing import RoutingService
@@ -22,7 +23,7 @@ def build_service():
 def application():
     intake = build_service()
     return create_app(intake, TokenCodec(os.environ["HR_AGENT_INTAKE_SIGNING_KEY"].encode()),
-                      build_evaluation(intake), RoutingService(intake))
+                      build_evaluation(intake), RoutingService(intake), HRReviewService(intake))
 
 
 def build_evaluation(intake):

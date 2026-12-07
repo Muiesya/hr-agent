@@ -34,7 +34,7 @@
 | routing.history | GET /applications/{applicationId}/routing-decisions | cursor?, limit? | 200 当前决定、申请版本、历史分页 | 对应岗位 HR |
 | routing.override | POST /applications/{applicationId}/routing-decisions | runId, previousDecisionId, route, expectedVersion, reason | 201 RoutingDecision | 对应岗位 HR |
 | reviews.create | POST /applications/{applicationId}/reviews | runId, decision, reason, scoreRevisions? | 201 EvaluationReview | 对应岗位 HR |
-| recommendations.create | POST /jobs/{jobId}/recommendations | jobVersion, profileVersion? | 202 TaskAccepted | 岗位 HR |
+| recommendations.create | POST /jobs/{jobId}/recommendations | jobVersion, profileVersion? | 201 批次 ID 与 statusUrl | 岗位 HR |
 | recommendations.get | GET /jobs/{jobId}/recommendations/{batchId} | cursor?, limit? | 200 RecommendationBatch，含推荐项分页 | 岗位 HR |
 | decisions.create | POST /applications/{applicationId}/decisions | runId, reviewId, decision, expectedVersion, reason | 201 ApplicationDecision | 对应岗位 HR |
 | threads.list | GET /applications/{applicationId}/threads | cursor?, limit? | 200 Thread[] 分页 | 对应岗位 HR |

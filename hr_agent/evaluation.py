@@ -343,7 +343,7 @@ class EvaluationService:
                    WHERE (a.org_id,a.run_id)=(%s,%s) ORDER BY a.requirement_id""", args,
             ).fetchall()
             scores = conn.execute(
-                """SELECT a.dimension_id,d.rubric,a.status,a.score::float8 AS score,
+                """SELECT a.id AS score_id,a.dimension_id,d.rubric,a.status,a.score::float8 AS score,
                    a.rationale,a.strengths,a.limitations,
                    ARRAY(SELECT e.evidence_id FROM recruitment.evaluation_dimension_evidence e
                          WHERE (e.org_id,e.score_id)=(a.org_id,a.id) ORDER BY e.evidence_id) AS citations
@@ -355,7 +355,8 @@ class EvaluationService:
                     "requirements": [{"id": str(row["requirement_id"]), "result": row["result"],
                                       "reason": row["reason"], "evidenceIds": list(map(str, row["citations"]))}
                                      for row in requirements],
-                    "dimensions": [{"id": str(row["dimension_id"]), "rubric": row["rubric"], "status": row["status"],
+                    "dimensions": [{"id": str(row["dimension_id"]), "scoreId": str(row["score_id"]),
+                                    "rubric": row["rubric"], "status": row["status"],
                                     "score": row["score"], "rationale": row["rationale"], "strengths": row["strengths"],
                                     "limitations": row["limitations"], "evidenceIds": list(map(str, row["citations"]))}
                                    for row in scores]}

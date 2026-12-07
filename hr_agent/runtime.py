@@ -5,11 +5,14 @@ import os
 
 from .api import create_app
 from .auth import TokenCodec
+from .communication import CommunicationService
 from .evaluation import EvaluationService
 from .hr_review import HRReviewService
 from .ingest import IntakeService
+from .mail_gateway import MailGateway
 from .model_gateway import EvaluationGateway
 from .routing import RoutingService
+from .screening import ScreeningRunner
 
 
 def build_service():
@@ -23,7 +26,14 @@ def build_service():
 def application():
     intake = build_service()
     return create_app(intake, TokenCodec(os.environ["HR_AGENT_INTAKE_SIGNING_KEY"].encode()),
-                      build_evaluation(intake), RoutingService(intake), HRReviewService(intake))
+                      build_evaluation(intake), RoutingService(intake), HRReviewService(intake), build_mail(intake))
+
+
+def build_mail(intake):
+    return CommunicationService(
+        intake, MailGateway(os.environ.get("HR_AGENT_MAIL_GATEWAY_URL"), os.environ.get("HR_AGENT_MAIL_GATEWAY_TOKEN")),
+        os.environ.get("HR_AGENT_MAIL_WEBHOOK_SECRET", "").encode(),
+    )
 
 
 def build_evaluation(intake):
@@ -41,10 +51,22 @@ def worker():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--evaluate", action="store_true")
     modes.add_argument("--route", action="store_true")
+    modes.add_argument("--agent", action="store_true")
     args = parser.parse_args()
     if args.org < 1 or (args.batch is not None and args.batch < 1):
         parser.error("organization and batch IDs must be positive")
     service = build_service()
+    if args.agent:
+        for batch_id in service.queued_batches(args.org):
+            service.process_batch(args.org, batch_id)
+        screening = ScreeningRunner(service, build_evaluation(service), RoutingService(service))
+        screening.schedule(args.org)
+        screening.sweep(args.org)
+        mail = build_mail(service)
+        mail.prepare_first_drafts(args.org)
+        mail.prepare_followups(args.org)
+        mail.tick(args.org)
+        return
     if args.route:
         routing = RoutingService(service)
         for run_id in ([args.batch] if args.batch else routing.queued(args.org)):

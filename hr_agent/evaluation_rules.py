@@ -39,7 +39,7 @@ _ZH_NEGATIVE_BEFORE = re.compile(
     r"(?:使用过|使用了|使用|用过|用|接触过|接触|掌握|具备|熟悉|相关经验|项目经验|工作经验|经验|技能|能力)?\s*)$"
 )
 _ZH_NEGATIVE_AFTER = re.compile(
-    r"^\s*(?:没有|没|未曾|未|不会|不熟悉|不具备|缺乏|缺少)"
+    r"^\s*(?:经验不足|技能不足|能力不足|没有|没|未曾|未|不会|不熟悉|不具备|缺乏|缺少)"
     r"(?:\s*(?:使用过|使用|用过|用|相关经验|项目经验|工作经验|经验不足|经验|技能|能力)?\s*)"
 )
 _EN_NEGATIVE_BEFORE = re.compile(
@@ -57,6 +57,18 @@ _EN_UNCERTAIN_BEFORE = re.compile(
     r"(?:\bnot\s+sure|\bunsure|\buncertain|\bnot\s+certain|"
     r"\bcan't\s+recall|\bcannot\s+recall|\bdo\s+not\s+remember|\bdon't\s+remember)"
     r"[^.!?;；。！？\n]{0,24}$",
+    re.IGNORECASE,
+)
+_ZH_NON_REQUIREMENT = re.compile(
+    r"(?:不要求|不需要|无需|没有必要|非必需|不是必须)[^。！？.!?;；\n]{0,12}$"
+)
+_EN_NON_REQUIREMENT_BEFORE = re.compile(
+    r"(?:\bnot\s+required|\bnot\s+necessary|\bnot\s+a\s+requirement|\boptional)"
+    r"[^.!?;；。！？\n]{0,24}$",
+    re.IGNORECASE,
+)
+_EN_NON_REQUIREMENT_AFTER = re.compile(
+    r"^\s*(?:(?:is|was)\s+)?(?:not\s+required|not\s+necessary|not\s+a\s+requirement|isn't\s+required|isn't\s+necessary)",
     re.IGNORECASE,
 )
 _ZH_UNCERTAIN_BEFORE = re.compile(
@@ -101,6 +113,16 @@ def _context_before(text, start):
 def _context_after(text, end):
     suffix = text[end:end + 48]
     return _CLAUSE_BREAK.split(suffix)[0]
+
+
+def _is_non_requirement_context(text, start, end):
+    before = _context_before(text, start)
+    after = _context_after(text, end)
+    return bool(
+        _ZH_NON_REQUIREMENT.search(before)
+        or _EN_NON_REQUIREMENT_BEFORE.search(before)
+        or _EN_NON_REQUIREMENT_AFTER.match(after)
+    )
 
 
 def _is_uncertain(text, start):
@@ -173,6 +195,8 @@ def determine_hard(requirement, evidence):
                 )
                 if covered_by_reject:
                     has_negative = True
+                    continue
+                if _is_non_requirement_context(value, span.start(), span.end()):
                     continue
                 if _is_uncertain(value, span.start()):
                     continue

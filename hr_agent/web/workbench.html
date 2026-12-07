@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>招聘工作台 · HR Agent</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+  <script type="module" src="/assets/workbench.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"></span> HR Agent</div>
+    <span class="masthead-label">招聘工作台</span>
+  </header>
+  <div class="workspace">
+    <aside class="sidebar">
+      <details id="connection" open>
+        <summary>连接工作台</summary>
+        <form id="connect-form">
+          <label>组织 ID <input name="organization" inputmode="numeric" pattern="[1-9][0-9]*" required></label>
+          <label>HR 访问凭证 <input name="token" type="password" autocomplete="off" required></label>
+          <button type="submit">连接</button>
+        </form>
+      </details>
+      <nav aria-label="岗位" class="job-nav">
+        <div class="section-title"><h2>岗位</h2><button id="new-job" class="outline" disabled>新建</button></div>
+        <div id="jobs" class="job-list"></div>
+      </nav>
+    </aside>
+    <main id="main">
+      <p id="status" class="notice" role="status" aria-live="polite">请连接工作台。</p>
+      <section class="intro" id="intro">
+        <h1>招聘工作台</h1>
+        <p>选择岗位，查看候选人、评估证据和人工决定。</p>
+      </section>
+      <section id="job-workspace" hidden>
+        <div class="job-heading">
+          <div><p id="job-status" class="meta"></p><h1 id="job-title"></h1></div>
+          <div class="actions">
+            <button id="edit-job" class="outline">新增草稿</button>
+            <button id="publish-job" hidden>发布草稿</button>
+            <button id="invite" class="outline" hidden>生成投递链接</button>
+          </div>
+        </div>
+        <label id="invite-row" hidden>候选人投递链接 <input id="invite-url" readonly></label>
+        <section class="surface">
+          <div class="section-title"><h2>候选人</h2><button id="reload" class="outline">刷新</button></div>
+          <form id="upload-form" class="inline-form">
+            <label>批量上传简历 <input name="resumes" type="file" accept=".pdf,.docx" multiple required></label>
+            <button type="submit" class="outline">上传</button>
+          </form>
+          <div id="candidate-list" class="candidate-list"></div>
+          <div class="actions"><button id="recommend" class="outline">生成推荐</button></div>
+          <div id="recommendations" aria-live="polite"></div>
+        </section>
+        <section id="candidate-panel" class="surface" hidden>
+          <div class="section-title"><div><p id="candidate-route" class="meta"></p><h2 id="candidate-name"></h2></div></div>
+          <div id="evaluation" class="evidence-grid"></div>
+          <div class="decision-grid">
+            <form id="review-form">
+              <h3>评估复核</h3>
+              <label>复核结果 <select name="outcome"><option value="confirm">确认</option><option value="revise">修订</option><option value="reject">驳回</option></select></label>
+              <fieldset id="revision-inputs" hidden>
+                <legend>修改评分</legend>
+                <label>评分维度 <select name="scoreId"></select></label>
+                <label>证据 <select name="evidenceId"></select></label>
+                <label>新分数 <input type="number" name="score" min="0" max="100" step="0.1"></label>
+              </fieldset>
+              <label>理由 <textarea name="reason" rows="2" required></textarea></label>
+              <button type="submit">保存复核</button>
+            </form>
+            <form id="decision-form">
+              <h3>招聘决定</h3>
+              <label>选择复核记录 <select name="reviewId" required></select></label>
+              <label>下一步 <select name="decision"><option value="advance">推进</option><option value="hold">暂缓</option><option value="close">结束</option></select></label>
+              <label>理由 <textarea name="reason" rows="2" required></textarea></label>
+              <button type="submit">保存决定</button>
+            </form>
+          </div>
+          <section class="mail-area">
+            <div class="section-title"><h3>候选人邮件</h3></div>
+            <form id="thread-form" class="inline-form">
+              <label>授权发件账号 <select name="account" required></select></label>
+              <button type="submit" class="outline">打开会话</button>
+            </form>
+            <div id="threads"></div>
+          </section>
+        </section>
+      </section>
+    </main>
+  </div>
+  <dialog id="job-dialog">
+    <form id="job-form">
+      <div class="section-title"><h2 id="dialog-title">新建岗位</h2><button id="close-dialog" type="button" class="outline">关闭</button></div>
+      <label>岗位名称 <input name="title" maxlength="160" required></label>
+      <label>岗位描述 <textarea name="jd" rows="5" maxlength="16000" required></textarea></label>
+      <label>招聘人数 <input name="openings" type="number" value="1" min="1" max="1000" required></label>
+      <label>硬性技能（选填，每行一项） <textarea name="skills" rows="2" placeholder="例如 Python"></textarea></label>
+      <label>评分依据 <textarea name="rubric" rows="2" required>根据原始证据中的项目贡献、解决问题过程和验证结果评估。</textarea></label>
+      <button type="submit">保存草稿</button>
+    </form>
+  </dialog>
+</body>
+</html>

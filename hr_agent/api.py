@@ -65,7 +65,7 @@ def request_error(code, http_status):
     )
 
 
-def create_app(service, tokens, evaluation=None, routing=None, hr_review=None, communications=None):
+def create_app(service, tokens, evaluation=None, routing=None, hr_review=None, communications=None, jobs=None):
     app = FastAPI(title="HR Agent Intake")
     hr_scope = "/api/v1/organizations/{org_id}/jobs/{job_id}"
     public_scope = "/api/v1/public/jobs/{public_job_key}"
@@ -135,6 +135,8 @@ def create_app(service, tokens, evaluation=None, routing=None, hr_review=None, c
     @app.post(public_scope + "/applications", status_code=202)
     def submit_public(public_job_key: str, body: PublicSubmission, key: IDEMPOTENCY_KEY, response: Response,
                       identity=Depends(actor)):
+        if jobs is not None and body.privacy_notice_version != jobs.privacy_version:
+            raise IntakeError(409, "stale_privacy_notice")
         batch_id = service.submit(identity, key, body.model_dump(by_alias=True), public_key=public_job_key)
         status_url = f"/api/v1/public/submissions/{batch_id}"
         response.headers["Location"] = status_url
@@ -175,4 +177,10 @@ def create_app(service, tokens, evaluation=None, routing=None, hr_review=None, c
         from .communication_api import install_communication_routes
 
         install_communication_routes(app, communications, hr_actor)
+    if jobs is not None:
+        from .jobs_api import install_job_routes
+        from .web_views import install_web
+
+        install_job_routes(app, jobs, hr_actor, actor)
+        install_web(app)
     return app

@@ -18,6 +18,9 @@
 | jobs.get | GET /jobs/{jobId} | 无 | 200 Job，包含当前版本 | 岗位 HR |
 | jobs.draft | POST /jobs/{jobId}/versions | expectedVersion, title, jd, openings, salaryRange?, requirements, dimensions | 201 JobVersion | 岗位 HR |
 | jobs.publish | POST /jobs/{jobId}/versions/{version}/publish | expectedVersion | 200 JobVersion | 岗位 HR |
+| jobs.invitation | POST /jobs/{jobId}/invitations | days? | 201 带限时凭证的投递链接 | 岗位 HR |
+| jobs.close | POST /jobs/{jobId}/closures | expectedVersion, reason | 200 Job | 岗位 HR |
+| jobs.mailAccounts | GET /jobs/{jobId}/communication-accounts | 无 | 200 已授权账号清单 | 岗位 HR |
 | intake.create | POST /jobs/{jobId}/upload-sessions | files，见 FileDeclaration | 201 UploadSession | 岗位 HR |
 | intake.submit | POST /jobs/{jobId}/imports | uploadSessionId, files，见 UploadedFile | 202 IntakeReceipt | 岗位 HR |
 | intake.get | GET /jobs/{jobId}/imports/{importId} | 无 | 200 IntakeReceipt，含逐文件状态 | 岗位 HR |
@@ -53,6 +56,7 @@
 | 操作 ID | 方法与路径（相对 /api/v1） | 输入 | 成功结果 |
 | --- | --- | --- | --- |
 | publicIntake.create | POST /public/jobs/{publicJobKey}/upload-sessions | 岗位投递凭证和 FileDeclaration | 201 UploadSession，限本人及该岗位 |
+| publicIntake.job | GET /public/jobs/{publicJobKey} | 岗位投递凭证 | 200 已发布的岗位说明和资料处理说明 |
 | publicIntake.submit | POST /public/jobs/{publicJobKey}/applications | uploadSessionId, files, contact, privacyNoticeVersion | 202 公共 IntakeReceipt，仅返回回执和状态查询凭证 |
 | publicIntake.status | GET /public/submissions/{receiptId} | 回执查询凭证 | 200 已接收、处理中或无法处理，无内部评估数据 |
 | mail.receive | POST /webhooks/mail/{provider} | 签名、发送时间、供应商请求标识及正文 | 202 持久化已验证回调。重放同一事件返回同样结果 |

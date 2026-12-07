@@ -79,9 +79,11 @@ def seed():
       INSERT INTO recruitment.candidates (org_id, id) VALUES (1, 1);
       INSERT INTO recruitment.applications (org_id, id, job_id, candidate_id) VALUES (1, 1, 1, 1);
       INSERT INTO recruitment.communication_accounts (org_id, id, provider, external_key, credential_ref)
-        VALUES (1, 1, 'fixture', 'fixture-inbox', 'vault://fixture');
+        VALUES (1, 1, 'fixture', 'fixture-inbox-1', 'vault://fixture'),
+               (1, 2, 'fixture', 'fixture-inbox-2', 'vault://fixture'),
+               (1, 3, 'fixture', 'fixture-inbox-3', 'vault://fixture');
       INSERT INTO recruitment.communication_threads (org_id, id, application_id, account_id)
-        VALUES (1, 1, 1, 1), (1, 2, 1, 1), (1, 3, 1, 1);
+        VALUES (1, 1, 1, 1), (1, 2, 1, 2), (1, 3, 1, 3);
       INSERT INTO recruitment.outbound_actions (org_id, id, thread_id, intention_key, mode, recipient, body)
         VALUES (1, 1, 1, 'takeover-first', 'first_contact', 'fixture@example.invalid', 'Question one'),
                (1, 2, 2, 'dispatch-first', 'first_contact', 'fixture@example.invalid', 'Question two'),

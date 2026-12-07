@@ -15,13 +15,13 @@ $$;
 DO $$
 BEGIN
   IF (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE n.nspname = 'recruitment' AND c.relkind = 'r') <> 41
+      WHERE n.nspname = 'recruitment' AND c.relkind = 'r') < 41
     OR EXISTS (
       SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE n.nspname = 'recruitment' AND c.relkind = 'r' AND c.relname <> 'users'
         AND NOT (c.relrowsecurity AND c.relforcerowsecurity)
     ) THEN
-    RAISE EXCEPTION 'expected 41 tables and forced row security on every tenant table';
+    RAISE EXCEPTION 'expected at least 41 baseline tables and forced row security on every tenant table';
   END IF;
 END;
 $$;

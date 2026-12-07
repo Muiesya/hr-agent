@@ -27,7 +27,7 @@
 | applications.get | GET /jobs/{jobId}/applications/{applicationId} | 无 | 200 Application | 岗位 HR |
 | applications.withdraw | POST /jobs/{jobId}/applications/{applicationId}/withdrawals | expectedVersion, reason | 201 Withdrawal | 可代录撤回的岗位 HR |
 | evaluations.list | GET /applications/{applicationId}/evaluations | cursor?, limit? | 200 Evaluation[] 分页 | 对应岗位 HR |
-| evaluations.create | POST /applications/{applicationId}/evaluations | jobVersion, expectedVersion | 202 TaskAccepted | 对应岗位 HR |
+| evaluations.create | POST /applications/{applicationId}/evaluations | jobVersion, expectedVersion | 202 EvaluationAccepted，含 runId 与 statusUrl | 对应岗位 HR |
 | evaluations.get | GET /applications/{applicationId}/evaluations/{runId} | 无 | 200 Evaluation，包含条件和维度结果 | 对应岗位 HR |
 | evidence.get | GET /applications/{applicationId}/evidence/{evidenceId} | 无 | 200 Evidence，含授权片段和位置 | 对应岗位 HR |
 | evidence.download | GET /applications/{applicationId}/evidence/{evidenceId}/source | 无 | 200 DownloadGrant，或 410 evidence_unavailable | 对应岗位 HR 且原件可读 |

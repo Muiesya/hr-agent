@@ -9,6 +9,7 @@ from .communication import CommunicationService
 from .evaluation import EvaluationService
 from .hr_review import HRReviewService
 from .ingest import IntakeService
+from .jobs import JobService
 from .mail_gateway import MailGateway
 from .model_gateway import EvaluationGateway
 from .routing import RoutingService
@@ -25,8 +26,11 @@ def build_service():
 
 def application():
     intake = build_service()
-    return create_app(intake, TokenCodec(os.environ["HR_AGENT_INTAKE_SIGNING_KEY"].encode()),
-                      build_evaluation(intake), RoutingService(intake), HRReviewService(intake), build_mail(intake))
+    tokens = TokenCodec(os.environ["HR_AGENT_INTAKE_SIGNING_KEY"].encode())
+    return create_app(intake, tokens, build_evaluation(intake), RoutingService(intake), HRReviewService(intake),
+                      build_mail(intake), JobService(intake, tokens,
+                                                   os.getenv("HR_AGENT_PRIVACY_VERSION", "pilot-v1"),
+                                                   os.getenv("HR_AGENT_PRIVACY_NOTICE")))
 
 
 def build_mail(intake):

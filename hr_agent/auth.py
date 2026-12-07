@@ -29,8 +29,9 @@ class TokenCodec:
             raise ValueError("intake signing key must be at least 32 bytes")
         self.secret = secret
 
-    def issue(self, *, kind, subject, org_id, job_id=None, receipt_id=None, ttl=900):
-        actor = Actor(kind, subject, org_id, job_id, receipt_id, int(time.time()) + ttl)
+    def issue(self, *, kind, subject, org_id, job_id=None, receipt_id=None, ttl=900, expires_at=None):
+        expiry = expires_at if expires_at is not None else int(time.time()) + ttl
+        actor = Actor(kind, subject, org_id, job_id, receipt_id, expiry)
         payload = encode(json.dumps({"aud": "hr-agent:intake:v1", **asdict(actor)}, separators=(",", ":")).encode())
         return payload + "." + encode(hmac.digest(self.secret, payload.encode("ascii"), hashlib.sha256))
 

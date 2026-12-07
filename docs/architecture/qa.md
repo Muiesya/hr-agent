@@ -13,6 +13,7 @@ GitHub Actions 工作流对 PR 和 main 的提交运行，创建两个独立的 
 | 人工改分、审核、推荐、幂等、撤回与跨岗位权限 | `tests/test_hr_review.py` |
 | 审批、中断、回执、回调重放、有限重试和任务状态 | `tests/test_agent_tasks.py` |
 | 从候选人投递到来源文档、HR 审核及推进决定 | `tests/test_mvp_flow.py` |
+| 使用工作台发布岗位和手机视口的投递流程 | `tests/test_browser_workbench.py` |
 
 ## 固定合成基线
 

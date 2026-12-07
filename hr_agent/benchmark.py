@@ -13,7 +13,7 @@ from .routing import decide_route
 
 BASELINE_REQUIREMENT = {
     "id": 1, "kind": "required", "description": "Python",
-    "rule_config": {"accept": ["Python"], "reject": ["No Python experience"], "fields": ["skills", "response"]},
+    "rule_config": {"accept": ["Python"], "reject": ["No Python experience"], "fields": ["skills", "work", "projects", "response", "verified"]},
 }
 
 

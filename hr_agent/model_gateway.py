@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 from .evaluation_rules import EvaluationError
 
 PROMPT_VERSION = "evidence-bound-v1"
-RULE_VERSION = "literal-hard-condition-v1"
+RULE_VERSION = "evidence-aware-hard-condition-v2"
 MAX_RESPONSE_BYTES = 512 * 1024
 INSTRUCTIONS = (
     "Evaluate each requested soft/bonus requirement and each score dimension. "

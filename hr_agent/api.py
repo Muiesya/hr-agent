@@ -1,0 +1,162 @@
+"""FastAPI entry points for the intake slice."""
+
+from typing import Annotated, Literal
+from uuid import uuid4
+
+from fastapi import Depends, FastAPI, Header, Request, Response
+from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
+
+from .ingest import IntakeError
+from .resume import MAX_BYTES
+
+RESOURCE_ID = Annotated[str, Field(pattern=r"^[1-9][0-9]{0,17}$")]
+IDEMPOTENCY_KEY = Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=128, pattern=r"^[!-~]+$")]
+
+
+class Input(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class FileDeclaration(Input):
+    filename: str = Field(min_length=1, max_length=255, pattern=r"^[^/\\\x00-\x1f]+$")
+    media_type: str = Field(alias="mediaType", min_length=1, max_length=100)
+    size_bytes: int = Field(alias="sizeBytes", ge=1, le=MAX_BYTES, strict=True)
+
+
+class UploadDeclaration(Input):
+    files: list[FileDeclaration] = Field(min_length=1, max_length=25)
+
+
+class UploadedFile(Input):
+    file_id: RESOURCE_ID = Field(alias="fileId")
+    content_digest: str = Field(alias="contentDigest", pattern=r"^[0-9a-f]{64}$")
+
+
+class ImportManifest(Input):
+    upload_session_id: RESOURCE_ID = Field(alias="uploadSessionId")
+    files: list[UploadedFile] = Field(min_length=1, max_length=25)
+
+
+class CandidateContact(Input):
+    email: str = Field(min_length=3, max_length=254, pattern=r"^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$")
+
+
+class PublicSubmission(ImportManifest):
+    contact: CandidateContact
+    privacy_notice_version: str = Field(alias="privacyNoticeVersion", min_length=1, max_length=80)
+
+
+class MergeReview(Input):
+    source_candidate_id: RESOURCE_ID = Field(alias="sourceCandidateId")
+    target_candidate_id: RESOURCE_ID = Field(alias="targetCandidateId")
+    decision: Literal["merged", "rejected"]
+    reason: str = Field(min_length=1, max_length=2000)
+
+
+def request_error(code, http_status):
+    headers = {"WWW-Authenticate": "Bearer"} if http_status == 401 else None
+    return JSONResponse(
+        {"error": {"code": code, "message": code.replace("_", " "),
+                   "requestId": uuid4().hex, "retryable": False}},
+        status_code=http_status, headers=headers,
+    )
+
+
+def create_app(service, tokens):
+    app = FastAPI(title="HR Agent Intake")
+    hr_scope = "/api/v1/organizations/{org_id}/jobs/{job_id}"
+    public_scope = "/api/v1/public/jobs/{public_job_key}"
+
+    @app.exception_handler(IntakeError)
+    async def intake_error(_request, error):
+        return request_error(error.code, error.status)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(_request, _error):
+        return request_error("invalid_request", 400)
+
+    def actor(authorization: Annotated[str | None, Header()] = None):
+        prefix, _, token = (authorization or "").partition(" ")
+        if prefix.lower() == "bearer":
+            try:
+                return tokens.verify(token)
+            except ValueError:
+                pass
+        raise IntakeError(401, "authentication_required")
+
+    def hr_actor(org_id: RESOURCE_ID, identity=Depends(actor)):
+        if identity.kind != "hr" or identity.org_id != int(org_id):
+            raise IntakeError(404, "resource_not_found")
+        return identity
+
+    @app.post(hr_scope + "/upload-sessions", status_code=201)
+    def declare_hr(job_id: RESOURCE_ID, body: UploadDeclaration, key: IDEMPOTENCY_KEY, response: Response,
+                   identity=Depends(hr_actor)):
+        result = service.declare(identity, key, body.model_dump(by_alias=True)["files"], job_id=int(job_id))
+        response.headers["Location"] = result["uploads"][0]["uploadUrl"]
+        return result
+
+    @app.post(public_scope + "/upload-sessions", status_code=201)
+    def declare_public(public_job_key: str, body: UploadDeclaration, key: IDEMPOTENCY_KEY,
+                       response: Response, identity=Depends(actor)):
+        result = service.declare(identity, key, body.model_dump(by_alias=True)["files"], public_key=public_job_key)
+        response.headers["Location"] = result["uploads"][0]["uploadUrl"]
+        return result
+
+    @app.put("/api/v1/intake/uploads/{file_id}", status_code=204)
+    async def accept_bytes(file_id: RESOURCE_ID, request: Request, identity=Depends(actor)):
+        payload = bytearray()
+        async for chunk in request.stream():
+            if len(payload) + len(chunk) > MAX_BYTES:
+                raise IntakeError(413, "file_too_large")
+            payload.extend(chunk)
+        await run_in_threadpool(service.upload, identity, int(file_id), request.headers.get("content-type"), payload)
+        return Response(status_code=204)
+
+    @app.post(hr_scope + "/imports", status_code=202)
+    def submit_hr(org_id: RESOURCE_ID, job_id: RESOURCE_ID, body: ImportManifest,
+                  key: IDEMPOTENCY_KEY, response: Response, identity=Depends(hr_actor)):
+        batch_id = service.submit(identity, key, body.model_dump(by_alias=True), job_id=int(job_id))
+        status_url = f"/api/v1/organizations/{org_id}/jobs/{job_id}/imports/{batch_id}"
+        response.headers["Location"] = status_url
+        return {"id": str(batch_id), "status": "processing", "statusUrl": status_url}
+
+    @app.get(hr_scope + "/imports/{batch_id}")
+    def status_hr(job_id: RESOURCE_ID, batch_id: RESOURCE_ID, identity=Depends(hr_actor)):
+        return service.status(identity, int(batch_id), int(job_id))
+
+    @app.get(hr_scope + "/candidates/{candidate_id}")
+    def candidate_card(job_id: RESOURCE_ID, candidate_id: RESOURCE_ID, identity=Depends(hr_actor)):
+        return service.candidate_card(identity, int(job_id), int(candidate_id))
+
+    @app.post(public_scope + "/applications", status_code=202)
+    def submit_public(public_job_key: str, body: PublicSubmission, key: IDEMPOTENCY_KEY, response: Response,
+                      identity=Depends(actor)):
+        batch_id = service.submit(identity, key, body.model_dump(by_alias=True), public_key=public_job_key)
+        status_url = f"/api/v1/public/submissions/{batch_id}"
+        response.headers["Location"] = status_url
+        status_token = tokens.issue(
+            kind="receipt", subject=identity.subject, org_id=identity.org_id, job_id=identity.job_id,
+            receipt_id=batch_id, ttl=24 * 60 * 60,
+        )
+        return {"id": str(batch_id), "status": "processing", "statusUrl": status_url, "statusToken": status_token}
+
+    @app.get("/api/v1/public/submissions/{receipt_id}")
+    def status_public(receipt_id: RESOURCE_ID, identity=Depends(actor)):
+        if identity.kind != "receipt":
+            raise IntakeError(404, "resource_not_found")
+        return service.status(identity, int(receipt_id))
+
+    @app.post(hr_scope + "/candidate-merge-reviews", status_code=201)
+    def review_merge(org_id: RESOURCE_ID, job_id: RESOURCE_ID, body: MergeReview, key: IDEMPOTENCY_KEY,
+                     response: Response, identity=Depends(hr_actor)):
+        result = service.review_merge(identity, int(job_id), key, body.model_dump(by_alias=True))
+        response.headers["Location"] = (
+            f"/api/v1/organizations/{org_id}/jobs/{job_id}/candidate-merge-reviews/{result['id']}"
+        )
+        return result
+
+    return app

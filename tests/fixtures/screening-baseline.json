@@ -58,6 +58,42 @@
       "route": null,
       "model": {"requirements": [], "dimensions": [{"id": 1, "status": "scored", "score": 80, "rationale": "Synthetic invalid fixture", "strengths": "", "limitations": "", "citations": [{"id": 1, "quote": "Invented project"}]}]},
       "modelValid": false
+    },
+    {
+      "id": "token-multi-skill",
+      "rule_config": {"accept": ["Python"], "reject": ["No Python experience"], "fields": ["skills"], "matchMode": "token"},
+      "evidence": [{"id": 1, "field": "skills", "excerpt": "Python/PostgreSQL、C++", "source": "resume"}],
+      "hard": "met",
+      "route": "hr_review",
+      "model": {"requirements": [], "dimensions": [{"id": 1, "status": "scored", "score": 80, "rationale": "Resume lists Python", "strengths": "Documented skill", "limitations": "Scope unknown", "citations": [{"id": 1, "quote": "Python"}]}]},
+      "modelValid": true
+    },
+    {
+      "id": "token-js-boundary",
+      "rule_config": {"accept": ["Java"], "reject": ["No Java experience"], "fields": ["skills"], "matchMode": "token"},
+      "evidence": [{"id": 1, "field": "skills", "excerpt": "JavaScript, Go", "source": "resume"}],
+      "hard": "unknown",
+      "route": "needs_info",
+      "model": {"requirements": [], "dimensions": [{"id": 1, "status": "unknown", "score": null, "rationale": "Java evidence unavailable", "strengths": "", "limitations": "", "citations": []}]},
+      "modelValid": true
+    },
+    {
+      "id": "token-same-excerpt-conflict",
+      "rule_config": {"accept": ["Python"], "reject": ["No Python experience"], "fields": ["response"], "matchMode": "token"},
+      "evidence": [{"id": 1, "field": "response", "excerpt": "Python | No Python experience", "source": "response"}],
+      "hard": "conflict",
+      "route": "manual_review",
+      "model": {"requirements": [], "dimensions": [{"id": 1, "status": "unknown", "score": null, "rationale": "Conflicting statements require review", "strengths": "", "limitations": "", "citations": []}]},
+      "modelValid": true
+    },
+    {
+      "id": "token-missing",
+      "rule_config": {"accept": ["Go"], "reject": ["No Go experience"], "fields": ["skills"], "matchMode": "token"},
+      "evidence": [],
+      "hard": "unknown",
+      "route": "needs_info",
+      "model": {"requirements": [], "dimensions": [{"id": 1, "status": "unknown", "score": null, "rationale": "No evidence", "strengths": "", "limitations": "", "citations": []}]},
+      "modelValid": true
     }
   ]
 }

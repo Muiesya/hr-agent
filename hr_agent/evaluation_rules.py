@@ -1,5 +1,6 @@
 """Deterministic hard-condition rules and validation of model judgment."""
 
+import re
 from dataclasses import dataclass
 from typing import Annotated, Literal
 
@@ -28,6 +29,15 @@ class HardRule(Shape):
     accept: list[Annotated[str, Field(min_length=1, max_length=500)]] = Field(min_length=1, max_length=20)
     reject: list[Annotated[str, Field(min_length=1, max_length=500)]] = Field(max_length=20)
     fields: list[Literal["skills", "education", "work", "projects", "response", "verified"]] = Field(min_length=1)
+    match_mode: Literal["exact", "token"] = Field(alias="matchMode", default="exact")
+
+
+def hard_rule_matcher(terms, mode):
+    if mode == "exact" or not terms:
+        return terms.__contains__
+    alternatives = "|".join(map(re.escape, sorted(terms)))
+    # Treat language suffixes and dotted identifiers as parts of a skill token.
+    return re.compile(rf"(?<![\w.+#])(?:{alternatives})(?![\w+#]|\.\w)").search
 
 
 def determine_hard(requirement, evidence):
@@ -42,19 +52,24 @@ def determine_hard(requirement, evidence):
     rejects = {text.casefold() for text in rule.reject}
     if accepts & rejects:
         raise EvaluationError("invalid_job_rule")
+    accepts_value = hard_rule_matcher(accepts, rule.match_mode)
+    rejects_value = hard_rule_matcher(rejects, rule.match_mode)
     citations = []
     supported = set()
     for item in evidence:
         if item.field not in rule.fields:
             continue
         value = item.excerpt.strip().casefold()
-        if value in accepts:
-            relationship = "supports"
-        elif value in rejects:
-            relationship = "contradicts"
-        else:
+        positive = accepts_value(value)
+        negative = rejects_value(value)
+        if not (positive or negative):
             continue
-        supported.add(relationship)
+        if positive:
+            supported.add("supports")
+        if negative:
+            supported.add("contradicts")
+        # The persistence key allows only one link per evidence ID.
+        relationship = "context" if positive and negative else ("supports" if positive else "contradicts")
         citations.append({"id": item.id, "relationship": relationship})
     if len(supported) == 2:
         result, reason = "conflict", "both_explicit_outcomes_are_supported"

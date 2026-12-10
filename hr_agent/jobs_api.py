@@ -28,6 +28,7 @@ class Requirement(Input):
     fields: list[Literal["skills", "education", "work", "projects", "response", "verified"]] = Field(
         default_factory=list, max_length=6,
     )
+    match_mode: Literal["exact", "token"] = Field(alias="matchMode", default="exact")
 
     @model_validator(mode="after")
     def validate_rule(self):
@@ -57,6 +58,15 @@ class NewVersion(JobDraft):
     expected_version: int = Field(alias="expectedVersion", ge=1, strict=True)
 
 
+def job_payload(body):
+    payload = body.model_dump(by_alias=True)
+    # Keep existing idempotency fingerprints for requests using the default rule.
+    for requirement in payload["requirements"]:
+        if requirement["matchMode"] == "exact":
+            del requirement["matchMode"]
+    return payload
+
+
 class Publication(Input):
     expected_version: int = Field(alias="expectedVersion", ge=1, strict=True)
 
@@ -80,7 +90,7 @@ def install_job_routes(app, service, hr_actor, actor):
 
     @app.post(jobs, status_code=201)
     def create_job(org_id: RESOURCE_ID, body: JobDraft, key: IDEMPOTENCY_KEY, response: Response, identity=Depends(hr_actor)):
-        result = service.create(identity, key, body.model_dump(by_alias=True))
+        result = service.create(identity, key, job_payload(body))
         response.headers["Location"] = f"/api/v1/organizations/{org_id}/jobs/{result['id']}"
         return result
 
@@ -90,7 +100,7 @@ def install_job_routes(app, service, hr_actor, actor):
 
     @app.post(job + "/versions", status_code=201)
     def draft(job_id: RESOURCE_ID, body: NewVersion, key: IDEMPOTENCY_KEY, identity=Depends(hr_actor)):
-        return service.add_draft(identity, int(job_id), key, body.model_dump(by_alias=True))
+        return service.add_draft(identity, int(job_id), key, job_payload(body))
 
     @app.post(job + "/versions/{version}/publish")
     def publish(job_id: RESOURCE_ID, version: int, body: Publication, key: IDEMPOTENCY_KEY, identity=Depends(hr_actor)):

@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from docx import Document
 
-from hr_agent.resume import parse_resume
+from hr_agent.resume import DOCX, PDF, parse_resume
 
 
 def make_docx(lines):
@@ -28,13 +28,12 @@ def test_docx_retains_locations_and_marks_fields_missing():
     assert "work" in parsed.missing_fields
 
 
-def test_pdf_reads_literal_text_with_page_locations():
+def make_pdf(*streams):
     import pypdf
     from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
     writer = pypdf.PdfWriter()
-    page = writer.add_blank_page(width=240, height=240)
-    page[NameObject("/Resources")] = DictionaryObject({
+    resources = DictionaryObject({
         NameObject("/Font"): DictionaryObject({
             NameObject("/F1"): DictionaryObject({
                 NameObject("/Type"): NameObject("/Font"),
@@ -43,14 +42,95 @@ def test_pdf_reads_literal_text_with_page_locations():
             }),
         }),
     })
+    for contents in streams:
+        page = writer.add_blank_page(width=360, height=240)
+        page[NameObject("/Resources")] = resources
+        stream = DecodedStreamObject()
+        stream.set_data(contents)
+        page[NameObject("/Contents")] = writer._add_object(stream)
+    output = io.BytesIO()
+    writer.write(output)
+    return output.getvalue()
+
+
+def test_pdf_reads_literal_text_with_page_locations():
+    parsed = parse_resume(make_pdf(b"BT /F1 12 Tf 10 30 Td (Email: fixture@example.invalid) Tj ET"), PDF)
+    assert parsed.fields["email"][0].value == "fixture@example.invalid"
+    assert parsed.fields["email"][0].location["page"] == 1
+
+
+def test_docx_inline_locations_and_table_section_order():
+    document = Document()
+    paragraphs = ["  邮箱：a@b.com | 手机：13800138000", "一、实习经历", "  编写数据接口",
+                  "2. 项目经历： 部署服务\n Project name: Billing", "• 核心技能：Python、PostgreSQL / C++",
+                  "  Education Background: Example University\n  2019-2023\n  2018-09 - 2022-06"]
+    for line in paragraphs[:-1]:
+        document.add_paragraph(line)
+    table_text = "  C# | Node.js\n  Linux"
+    document.add_table(rows=1, cols=1).cell(0, 0).text = table_text
+    document.add_paragraph(paragraphs[-1])
+    output = io.BytesIO()
+    document.save(output)
+    parsed = parse_resume(output.getvalue(), DOCX)
+    expected = {
+        "email": ["a@b.com"], "phone": ["13800138000"], "work": ["编写数据接口"],
+        "projects": ["部署服务", "Project name: Billing"],
+        "skills": ["Python、PostgreSQL / C++", "C# | Node.js", "Linux"],
+        "education": ["Example University", "2019-2023", "2018-09 - 2022-06"],
+    }
+    for key, values in expected.items():
+        assert [item.value for item in parsed.fields[key]] == values
+        for item in parsed.fields[key]:
+            locator = item.location
+            block = paragraphs[locator["paragraph"] - 1] if "paragraph" in locator else table_text
+            assert block[locator["start"]:locator["end"]] == item.value
+    assert parsed.fields["skills"][1].location == {"table": 1, "row": 1, "column": 1, "start": 2, "end": 14}
+    assert "name" in parsed.missing_fields
+
+
+def test_pdf_english_sections_and_unlabeled_contacts_have_page_offsets():
+    from pypdf import PdfReader
+
+    data = make_pdf(
+        b"BT /F1 12 Tf 10 220 Td (a@b.com | +1 415-555-0100) Tj 0 -20 Td (Professional Experience) Tj "
+        b"0 -20 Td (Delivered APIs) Tj ET",
+        b"BT /F1 12 Tf 10 220 Td (2. Core Skills: Python/PostgreSQL) Tj ET",
+    )
+    parsed = parse_resume(data, PDF)
+    pages = [page.extract_text() for page in PdfReader(io.BytesIO(data)).pages]
+    for key, literal, page in [("email", "a@b.com", 1), ("phone", "+1 415-555-0100", 1),
+                               ("work", "Delivered APIs", 1), ("skills", "Python/PostgreSQL", 2)]:
+        item, = parsed.fields[key]
+        assert item.value == literal and item.location["page"] == page
+        assert pages[page - 1][item.location["start"]:item.location["end"]] == literal
+
+
+def test_pdf_without_extractable_text_warns_and_invents_no_fields():
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject, NumberObject
+
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=240, height=240)
+    image = DecodedStreamObject()
+    image.update({NameObject(key): NameObject(value) for key, value in {
+        "/Type": "/XObject", "/Subtype": "/Image", "/ColorSpace": "/DeviceRGB",
+    }.items()})
+    image.update({NameObject(key): NumberObject(value) for key, value in {
+        "/Width": 1, "/Height": 1, "/BitsPerComponent": 8,
+    }.items()})
+    image.set_data(b"\xff\xff\xff")
+    page[NameObject("/Resources")] = DictionaryObject({
+        NameObject("/XObject"): DictionaryObject({NameObject("/Scan"): writer._add_object(image)}),
+    })
     stream = DecodedStreamObject()
-    stream.set_data(b"BT /F1 12 Tf 10 30 Td (Email: fixture@example.invalid) Tj ET")
+    stream.set_data(b"q 240 0 0 240 0 0 cm /Scan Do Q")
     page[NameObject("/Contents")] = writer._add_object(stream)
     output = io.BytesIO()
     writer.write(output)
-    parsed = parse_resume(output.getvalue(), "application/pdf")
-    assert parsed.fields["email"][0].value == "fixture@example.invalid"
-    assert parsed.fields["email"][0].location["page"] == 1
+    parsed = parse_resume(output.getvalue(), PDF)
+    assert parsed.warnings == ("no_extractable_text",)
+    assert set(parsed.missing_fields) == set(parsed.fields)
+    assert all(not values for values in parsed.fields.values())
 
 
 @pytest.fixture()

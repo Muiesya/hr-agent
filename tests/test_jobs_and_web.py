@@ -46,6 +46,10 @@ def test_create_publish_and_invite_candidate_through_supported_entry_points(prep
                ], "dimensions": [{"name": "Delivery", "rubric": "Score verified delivery", "weight": 1}]}
         created = client.post(org_url + "/jobs", json=job, headers={**auth, "Idempotency-Key": "create"})
         assert created.status_code == 201, created.json()
+        explicit_exact = {**job, "requirements": [{**job["requirements"][0], "matchMode": "exact"}]}
+        replay = client.post(org_url + "/jobs", json=explicit_exact, headers={**auth, "Idempotency-Key": "create"})
+        assert replay.status_code == 201
+        assert replay.json() == created.json()
         job_id = created.json()["id"]
         job_url = org_url + f"/jobs/{job_id}"
         invite = client.post(job_url + "/invitations", json={}, headers={**auth, "Idempotency-Key": "invite"})
@@ -68,7 +72,10 @@ def test_create_publish_and_invite_candidate_through_supported_entry_points(prep
                                       "privacyNoticeVersion": "pilot-v1"})
         assert submitted.status_code == 202, submitted.json()
         assert "statusToken" in submitted.json()
+        token_rule = {**job["requirements"][0], "matchMode": "token"}
         updated = client.post(job_url + "/versions", headers={**auth, "Idempotency-Key": "new-draft"},
-                              json={**job, "expectedVersion": 1, "title": "Platform engineer 2"})
+                              json={**job, "expectedVersion": 1, "title": "Platform engineer 2",
+                                    "requirements": [token_rule]})
         assert updated.status_code == 201, updated.json()
+        assert updated.json()["requirements"][0]["matchMode"] == "token"
         assert client.get(public, headers=applicant).json()["title"] == job["title"]

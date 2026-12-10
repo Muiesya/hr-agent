@@ -114,6 +114,8 @@ class JobService:
         ][:20]
         for requirement in payload.get("requirements") or suggestions:
             rule = {field: requirement[field] for field in ("accept", "reject", "fields")} if requirement.get("accept") else None
+            if rule and "matchMode" in requirement:
+                rule["matchMode"] = requirement["matchMode"]
             conn.execute(
                 """INSERT INTO recruitment.job_requirements(org_id,job_id,job_version,kind,description,key_evidence,rule_config)
                    VALUES (%s,%s,%s,%s,%s,%s,%s)""",

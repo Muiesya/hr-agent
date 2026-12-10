@@ -112,6 +112,34 @@ def test_hard_conditions_distinguish_met_unmet_unknown_and_conflict():
     assert {citation["id"] for citation in conflict["citations"]} == {10, 11}
 
 
+@pytest.mark.parametrize(("term", "excerpt", "expected"), [
+    ("Go", "Google / Django", "unknown"), ("Go", "(GO)、Python", "met"),
+    ("Java", "JavaScript", "unknown"), ("Java", "Java；Redis", "met"),
+    ("C++", "Ruby; (c++)、C#", "met"), ("C++", "C++17", "unknown"),
+    ("C", "C++ / C#", "unknown"), ("C#", "c# / C++", "met"),
+    ("Node.js", "Node.js. PostgreSQL", "met"), ("Node", "Node.js", "unknown"),
+    ("Python", "Python/PostgreSQL", "met"),
+])
+def test_token_hard_rule_matches_only_delimited_terms(term, excerpt, expected):
+    cfg = {"accept": [term], "reject": [], "fields": ["skills"], "matchMode": "token"}
+    evidence = [Evidence(10, "skills", excerpt, "resume")]
+    assert determine_hard({"rule_config": cfg}, evidence)["result"] == expected
+
+
+def test_token_same_excerpt_conflict_has_one_traceable_citation_and_exact_remains_default():
+    rule = {"accept": ["Python"], "reject": ["No Python experience"], "fields": ["skills"]}
+    rows = [Evidence(10, "skills", "Python | No Python experience", "resume")]
+    assert determine_hard({"rule_config": rule}, rows)["result"] == "unknown"
+    assert determine_hard({"rule_config": {**rule, "matchMode": "exact"}}, rows)["result"] == "unknown"
+    token_rule = {"rule_config": {**rule, "matchMode": "token"}}
+    result = determine_hard(token_rule, rows)
+    assert result["result"] == "conflict"
+    assert result["citations"] == [{"id": 10, "relationship": "context"}]
+    assert determine_hard(token_rule, []) == {
+        "result": "unknown", "reason": "no_explicit_rule_match", "citations": [],
+    }
+
+
 def dimension(anchors):
     return {"id": 3, "status": "scored", "score": 80, "rationale": "Matches the rubric",
             "strengths": "Python", "limitations": "Scope unclear", "citations": anchors}

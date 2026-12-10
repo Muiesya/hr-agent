@@ -20,13 +20,14 @@ BASELINE_REQUIREMENT = {
 def run_case(case, expected_route):
     started = perf_counter_ns()
     evidence = {row["id"]: Evidence(**row) for row in case["evidence"]}
-    conclusion = determine_hard(BASELINE_REQUIREMENT, evidence.values())
+    requirement = {**BASELINE_REQUIREMENT, "rule_config": case.get("rule_config", BASELINE_REQUIREMENT["rule_config"])}
+    conclusion = determine_hard(requirement, evidence.values())
     valid = True
     route = None
     try:
         evaluated = validate_model(case["model"], [], [1], evidence)
         routed = decide_route(
-            [{**BASELINE_REQUIREMENT, "result": conclusion["result"],
+            [{**requirement, "result": conclusion["result"],
               "evidence_ids": [item["id"] for item in conclusion["citations"]]}],
             [{"status": item.status, "evidence_ids": [citation.id for citation in item.citations]}
              for item in evaluated.dimensions],

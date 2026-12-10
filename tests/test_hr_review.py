@@ -1,4 +1,7 @@
+import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
@@ -87,3 +90,138 @@ def test_hr_reviews_report_and_idempotent_decision(hr_app):
         withdrawn = client.post(withdrawal_path, headers=headers, json=withdrawal)
         assert withdrawn.status_code == 201, withdrawn.json()
         assert client.post(withdrawal_path, headers=headers, json=withdrawal).json() == withdrawn.json()
+
+
+@pytest.fixture
+def verification_api(hr_app):
+    from fastapi.testclient import TestClient
+
+    from hr_agent.api import create_app
+
+    intake, evaluation, routing, review, codec, _, token, org, _, application, _ = hr_app
+    with TestClient(create_app(intake, codec, evaluation, routing, hr_review=review)) as client:
+        yield client, f"/api/v1/organizations/{org}/applications/{application}", {"Authorization": f"Bearer {token}"}
+
+
+def test_manual_evidence_replay_and_next_evaluation_use_verified_snapshot(hr_app, verification_api):
+    import psycopg
+
+    from hr_agent.evaluation import MAX_EVIDENCE
+    from test_evaluation import FixtureModel
+
+    class VerifiedModel(FixtureModel):
+        def evaluate(self, payload):
+            captured = [item for item in payload["evidence"] if item["field"] == "verified"]
+            assert len(payload["evidence"]) == MAX_EVIDENCE
+            assert len(captured) == 1 and captured[0]["source"] == "review"
+            return super().evaluate({**payload, "evidence": captured})
+
+    intake, evaluation, _, _, _, actor, _, org, job, application, _ = hr_app
+    with psycopg.connect(os.environ["HR_AGENT_TEST_DSN"]) as connection:
+        # Fill the response budget so the snapshot must explicitly reserve room for verified evidence.
+        connection.execute(
+            """INSERT INTO recruitment.verification_responses(org_id,request_id,application_id,round,response)
+               SELECT q.org_id,q.id,q.application_id,round,'Prior candidate answer'
+               FROM recruitment.verification_requests q CROSS JOIN generate_series(3,%s) AS round
+               WHERE (q.org_id,q.application_id,q.question_key)=(%s,%s,'q-python')""", (MAX_EVIDENCE + 2, org, application),
+        )
+    client, url, auth = verification_api
+    body = {"excerpt": "Python", "source": "phone_screen", "note": "Verified in a live call"}
+    headers = {**auth, "Idempotency-Key": "manual-evidence"}
+    assert client.post(url + "/evidence", headers=auth, json=body).status_code == 400
+    assert client.post(url + "/evidence", headers=headers, json={**body, "note": "  "}).status_code == 400
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        attempts = list(pool.map(lambda _: client.post(url + "/evidence", headers=headers, json=body), range(2)))
+    assert all(result.status_code == 201 for result in attempts), [result.json() for result in attempts]
+    recorded = attempts[0].json()
+    assert attempts[1].json() == recorded and recorded["version"] == 2
+    evidence_id = recorded["id"]
+    conflict = client.post(url + "/evidence", headers=headers, json={**body, "note": "Different note"})
+    assert conflict.status_code == 409 and conflict.json()["error"]["code"] == "idempotency_conflict"
+    with intake.transaction(org) as connection:
+        evidence = connection.execute(
+            """SELECT reviewer_id,resume_id,response_id,locator,excerpt FROM recruitment.evidence_items
+               WHERE (org_id,application_id)=(%s,%s) AND reviewer_id IS NOT NULL""", (org, application),
+        ).fetchall()
+    assert len(evidence) == 1 and evidence[0]["resume_id"] is None and evidence[0]["response_id"] is None
+    assert evidence[0]["locator"] == {"source": "phone_screen", "verifiedBy": str(evidence[0]["reviewer_id"])}
+    assert evidence[0]["excerpt"] == "Python"
+
+    evaluation.model = VerifiedModel()
+    request = client.post(url + "/evaluations", headers={**auth, "Idempotency-Key": "verified-evaluation"},
+                          json={"jobVersion": 1, "expectedVersion": recorded["version"]})
+    assert request.status_code == 202, request.json()
+    run_id = int(request.json()["runId"])
+    evaluation.process(org, run_id)
+    result = evaluation.get(actor, application, run_id)
+    assert result["requirements"][0]["result"] == "met"
+    assert result["requirements"][0]["evidenceIds"] == [evidence_id]
+    assert result["dimensions"][0]["evidenceIds"] == [evidence_id]
+    events = client.get(f"/api/v1/organizations/{org}/jobs/{job}/audit-events", headers=auth).json()["items"]
+    assert [(entry["action"], entry["reason"]) for entry in events] == [("manual_evidence_recorded", body["note"])]
+
+
+@pytest.mark.parametrize("status", ["declined", "expired"])
+def test_verification_resolution_is_audited_and_preserves_scoring(hr_app, verification_api, status):
+    _, evaluation, _, _, _, actor, _, org, job, application, _ = hr_app
+    run = int(evaluation.create(actor, application, 1, 1, "before-resolution")["runId"])
+    evaluation.process(org, run)
+    baseline = evaluation.get(actor, application, run)
+    client, url, auth = verification_api
+    questions = url + "/verification-requests"
+    listed = client.get(questions, headers=auth)
+    assert listed.status_code == 200, listed.json()
+    question, = listed.json()["items"]
+    assert question["questionKey"] == "q-python" and question["status"] == "pending"
+    assert [item["round"] for item in question["responses"]] == [2]
+    assert "response" not in question["responses"][0]
+    path = f"{questions}/{question['id']}/status"
+    body = {"status": status, "reason": "Candidate stated their preference" if status == "declined" else "Contact window ended"}
+    headers = {**auth, "Idempotency-Key": "resolve"}
+    assert client.post(path, headers=auth, json=body).status_code == 400
+    assert client.post(path, headers=headers, json={"status": status}).status_code == 400
+    response = client.post(path, headers=headers, json=body)
+    assert response.status_code == 200, response.json()
+    result = response.json()
+    assert result["status"] == status and result["resolution"]["reason"] == body["reason"]
+    assert client.post(path, headers=headers, json=body).json() == result
+    mismatch = client.post(path, headers=headers, json={**body, "reason": "Different reason"})
+    assert mismatch.status_code == 409 and mismatch.json()["error"]["code"] == "idempotency_conflict"
+    finalized = client.post(path, headers={**auth, "Idempotency-Key": "again"}, json=body)
+    assert finalized.status_code == 409 and finalized.json()["error"]["code"] == "invalid_transition"
+    saved, = client.get(questions, headers=auth).json()["items"]
+    assert saved["status"] == status and saved["resolution"] == result["resolution"]
+    assert saved["responses"] == question["responses"]
+    assert evaluation.get(actor, application, run) == baseline
+    events = client.get(f"/api/v1/organizations/{org}/jobs/{job}/audit-events", headers=auth).json()["items"]
+    assert [(entry["action"], entry["reason"]) for entry in events] == [("verification_request_resolved", body["reason"])]
+
+
+def test_verification_permissions_and_withdrawn_writes(hr_app, verification_api):
+    import psycopg
+
+    _, _, _, _, codec, actor, _, org, job, application, _ = hr_app
+    no_grant_subject = f"ungranted-{uuid4()}"
+    with psycopg.connect(os.environ["HR_AGENT_TEST_DSN"]) as connection:
+        user = connection.execute("INSERT INTO recruitment.users(subject_id) VALUES (%s) RETURNING id",
+                                  (no_grant_subject,)).fetchone()[0]
+        connection.execute("INSERT INTO recruitment.org_memberships VALUES (%s,%s,'hr',true)", (org, user))
+    client, url, auth = verification_api
+    questions = url + "/verification-requests"
+    question, = client.get(questions, headers=auth).json()["items"]
+    status_url = f"{questions}/{question['id']}/status"
+    body = {"status": "declined", "reason": "Declined a separate test"}
+    evidence = {"excerpt": "Python", "source": "reference_check", "note": "Confirmed by reference"}
+    for subject, tenant in [(no_grant_subject, org), (actor.subject, org + 1)]:
+        token = codec.issue(kind="hr", subject=subject, org_id=tenant)
+        other = {"Authorization": f"Bearer {token}", "Idempotency-Key": "not-authorized"}
+        assert client.get(questions, headers=other).status_code == 404
+        assert client.post(status_url, headers=other, json=body).status_code == 404
+        assert client.post(url + "/evidence", headers=other, json=evidence).status_code == 404
+    headers = {**auth, "Idempotency-Key": "withdrawal"}
+    withdrawal = f"/api/v1/organizations/{org}/jobs/{job}/applications/{application}/withdrawals"
+    assert client.post(withdrawal, headers=headers, json={"expectedVersion": 1, "reason": "Candidate withdrew"}).status_code == 201
+    for path, payload in [(status_url, body), (url + "/evidence", evidence)]:
+        response = client.post(path, headers=headers, json=payload)
+        assert response.status_code == 409 and response.json()["error"]["code"] == "invalid_transition"
+    assert client.get(questions, headers=auth).json()["items"][0]["status"] == "pending"

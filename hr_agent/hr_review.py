@@ -63,6 +63,109 @@ class HRReviewService:
         if row["request_fingerprint"] != payload_hash:
             raise IntakeError(409, "idempotency_conflict")
 
+    def verification_receipt(self, conn, scope, digest):
+        row = conn.execute(
+            """SELECT request_fingerprint,result FROM recruitment.hr_command_receipts
+               WHERE (org_id,job_id,user_id,operation,request_key)=(%s,%s,%s,%s,%s)""", scope,
+        ).fetchone()
+        if row:
+            self.require_matching_replay(row, digest)
+            return row["result"]
+        return None
+
+    @staticmethod
+    def save_verification_receipt(conn, scope, digest, result):
+        conn.execute(
+            """INSERT INTO recruitment.hr_command_receipts
+               (org_id,job_id,user_id,operation,request_key,request_fingerprint,result)
+               VALUES (%s,%s,%s,%s,%s,%s,%s)""", (*scope, digest, Jsonb(result)),
+        )
+
+    @staticmethod
+    def verification_resolution(row):
+        if row["resolved_at"] is None:
+            return None
+        return {"reason": row["resolution_note"], "resolvedAt": row["resolved_at"].isoformat(),
+                "resolvedBy": str(row["resolved_by"])}
+
+    def verification_requests(self, actor, application_id, before=None, limit=25):
+        with self.intake.transaction(actor.org_id) as conn:
+            self.authorized_application(conn, actor, application_id)
+            rows = conn.execute(
+                """SELECT q.id,q.question_key,q.question,q.status,q.resolution_note,q.resolved_at,q.resolved_by,
+                   COALESCE((SELECT jsonb_agg(jsonb_build_object('round', r.round, 'receivedAt', r.received_at)
+                             ORDER BY r.round) FROM recruitment.verification_responses r
+                             WHERE (r.org_id,r.application_id,r.request_id)=(q.org_id,q.application_id,q.id)),
+                            '[]'::jsonb) AS responses
+                   FROM recruitment.verification_requests q
+                   WHERE (q.org_id,q.application_id)=(%s,%s) AND q.id < COALESCE(%s,9223372036854775807)
+                   ORDER BY q.id DESC LIMIT %s""", (actor.org_id, application_id, before, limit + 1),
+            ).fetchall()
+        return {"items": [{"id": str(row["id"]), "questionKey": row["question_key"], "question": row["question"],
+                           "status": row["status"], "responses": row["responses"],
+                           "resolution": self.verification_resolution(row)} for row in rows[:limit]],
+                "nextCursor": str(rows[limit - 1]["id"]) if len(rows) > limit else None}
+
+    def resolve_verification(self, actor, application_id, request_id, key, payload):
+        org_id = actor.org_id
+        digest = fingerprint({**payload, "requestId": request_id})
+        with self.intake.transaction(org_id) as conn:
+            application, reviewer = self.authorized_application(conn, actor, application_id, lock=True)
+            if application["withdrawn_at"]:
+                raise IntakeError(409, "invalid_transition")
+            job_id = application["job_id"]
+            scope = (org_id, job_id, reviewer, f"verification_status:{application_id}", key)
+            saved = self.verification_receipt(conn, scope, digest)
+            if saved is not None:
+                return saved
+            request_scope = (org_id, application_id, request_id)
+            request = conn.execute(
+                """SELECT status FROM recruitment.verification_requests
+                   WHERE (org_id,application_id,id)=(%s,%s,%s) FOR UPDATE""", request_scope,
+            ).fetchone()
+            if not request:
+                raise IntakeError(404, "resource_not_found")
+            if request["status"] != "pending":
+                raise IntakeError(409, "invalid_transition")
+            row = conn.execute(
+                """UPDATE recruitment.verification_requests SET status=%s,resolution_note=%s,
+                   resolved_at=now(),resolved_by=%s WHERE (org_id,application_id,id)=(%s,%s,%s)
+                   RETURNING status,resolution_note,resolved_at,resolved_by""",
+                (payload["status"], payload["reason"], reviewer, *request_scope),
+            ).fetchone()
+            result = {"id": str(request_id), "status": row["status"], "resolution": self.verification_resolution(row)}
+            audit(conn, org_id, job_id, reviewer, application_id, "verification_request_resolved", payload["reason"],
+                  {"status": request["status"], "requestId": str(request_id)},
+                  {"status": row["status"], "requestId": str(request_id)})
+            self.save_verification_receipt(conn, scope, digest, result)
+            return result
+
+    def record_manual_evidence(self, actor, application_id, key, payload):
+        org_id = actor.org_id
+        digest = fingerprint(payload)
+        with self.intake.transaction(org_id) as conn:
+            application, reviewer = self.authorized_application(conn, actor, application_id, lock=True)
+            if application["withdrawn_at"]:
+                raise IntakeError(409, "invalid_transition")
+            job_id = application["job_id"]
+            scope = (org_id, job_id, reviewer, f"manual_evidence:{application_id}", key)
+            saved = self.verification_receipt(conn, scope, digest)
+            if saved is not None:
+                return saved
+            locator = {"source": payload["source"], "verifiedBy": str(reviewer)}
+            evidence_id = conn.execute(
+                """INSERT INTO recruitment.evidence_items (org_id,application_id,reviewer_id,locator,excerpt)
+                   VALUES (%s,%s,%s,%s,%s) RETURNING id""",
+                (org_id, application_id, reviewer, Jsonb(locator), payload["excerpt"]),
+            ).fetchone()["id"]
+            self.advance_revision(conn, org_id, application_id)
+            result = {"id": str(evidence_id), "applicationId": str(application_id), "field": "verified",
+                      "locator": locator, "version": application["revision"] + 1}
+            audit(conn, org_id, job_id, reviewer, application_id, "manual_evidence_recorded", payload["note"],
+                  None, {"evidenceId": str(evidence_id), **locator})
+            self.save_verification_receipt(conn, scope, digest, result)
+            return result
+
     def create_review(self, actor, application_id, key, payload):
         org_id = actor.org_id
         run_id = int(payload["runId"])

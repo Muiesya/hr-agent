@@ -259,7 +259,7 @@ def evaluation_app(tmp_path):
         connection.execute(
             """INSERT INTO recruitment.job_requirements(org_id,job_id,job_version,kind,description,rule_config)
                VALUES (%s,%s,1,'required','Can work with Python',
-                       '{"accept":["Python"],"reject":["No Python experience"],"fields":["response"]}')""",
+                       '{"accept":["Python"],"reject":["No Python experience"],"fields":["response","verified"]}')""",
             (org, job),
         )
         connection.execute(

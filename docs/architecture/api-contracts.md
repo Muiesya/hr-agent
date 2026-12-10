@@ -32,6 +32,9 @@
 | evaluations.list | GET /applications/{applicationId}/evaluations | cursor?, limit? | 200 Evaluation[] 分页 | 对应岗位 HR |
 | evaluations.create | POST /applications/{applicationId}/evaluations | jobVersion, expectedVersion | 202 EvaluationAccepted，含 runId 与 statusUrl | 对应岗位 HR |
 | evaluations.get | GET /applications/{applicationId}/evaluations/{runId} | 无 | 200 Evaluation，包含条件和维度结果 | 对应岗位 HR |
+| verification.list | GET /applications/{applicationId}/verification-requests | cursor?, limit? | 200 分页对象，含 items、nextCursor | 对应岗位 HR |
+| verification.resolve | POST /applications/{applicationId}/verification-requests/{requestId}/status | status（declined 或 expired）, reason（1 至 2000 字符） | 200 含 id、status、resolution | 对应岗位 HR，申请未撤回 |
+| evidence.record | POST /applications/{applicationId}/evidence | excerpt（1 至 8000 字符）, source（phone_screen、reference_check 或 manual_verification）, note（1 至 2000 字符） | 201 含 id、applicationId、field、locator、version 和 Location 响应头 | 对应岗位 HR，申请未撤回 |
 | evidence.get | GET /applications/{applicationId}/evidence/{evidenceId} | 无 | 200 Evidence，含授权片段和位置 | 对应岗位 HR |
 | evidence.download | GET /applications/{applicationId}/evidence/{evidenceId}/source | 无 | 200 DownloadGrant，或 410 evidence_unavailable | 对应岗位 HR 且原件可读 |
 | routing.history | GET /applications/{applicationId}/routing-decisions | cursor?, limit? | 200 当前决定、申请版本、历史分页 | 对应岗位 HR |
@@ -50,6 +53,12 @@
 | tasks.get | GET /tasks/{taskId} | 无 | 200 Task，含状态及检查点 | 对应岗位 HR |
 | tasks.transition | POST /tasks/{taskId}/transitions | expectedVersion, command, reason | 200 Task，或待恢复条件 | 对应岗位 HR |
 | audit.list | GET /jobs/{jobId}/audit-events | objectId?, cursor?, limit? | 200 AuditEvent[] 分页 | 对应岗位的授权审计角色 |
+
+验证问题按 ID 倒序分页，`limit` 默认 25，最大 100。每项含 `id`、`questionKey`、`question`、`status`、`responses` 和 `resolution`。回复摘要只含 `round` 与 `receivedAt`。人工结束的请求在 `resolution` 中返回 `reason`、`resolvedAt` 和字符串 `resolvedBy`，历史请求的 `resolution` 可为 `null`。
+
+验证状态只能从 `pending` 转为 `declined` 或 `expired`。这两种状态只记录验证事实并写审计，现有评分与回复保持原状。录入人工证据时，服务端记录核验人和来源，审计保存 `note`。返回的 `version` 为新的申请版本，可用于创建下一次评估。人工证据以 `field="verified"` 进入新快照，既有快照保持原状。
+
+上述两个 POST 都要求 `Idempotency-Key`。回执按租户、岗位、操作者、申请和操作隔离。同键同参回放原回执，同键异参返回 `409 idempotency_conflict`。岗位无权或跨租户返回 `404 resource_not_found`。申请撤回后写入返回 `409 invalid_transition`，授权 HR 仍可查看历史问题。新键请求已结束的问题也返回 `409 invalid_transition`。
 
 ## 投递及入站
 

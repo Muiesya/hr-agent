@@ -48,13 +48,18 @@ class EvaluationService:
 
     def snapshot_evidence(self, conn, org_id, application_id):
         result = []
+        reviews = conn.execute(
+            """SELECT id,excerpt FROM recruitment.evidence_items
+               WHERE org_id=%s AND application_id=%s AND reviewer_id IS NOT NULL ORDER BY id DESC LIMIT %s""",
+            (org_id, application_id, MAX_EVIDENCE),
+        ).fetchall()
         responses = conn.execute(
             """SELECT answer.id, answer.response, answer.round, question.question_key
                FROM recruitment.verification_responses answer
                JOIN recruitment.verification_requests question
                  ON (question.org_id,question.id)=(answer.org_id,answer.request_id)
                WHERE answer.org_id=%s AND answer.application_id=%s ORDER BY answer.id DESC LIMIT %s""",
-            (org_id, application_id, MAX_EVIDENCE),
+            (org_id, application_id, MAX_EVIDENCE - len(reviews)),
         ).fetchall()
         for answer in responses:
             evidence = self.add_evidence(
@@ -64,11 +69,6 @@ class EvaluationService:
             )
             if evidence:
                 result.append(evidence)
-        reviews = conn.execute(
-            """SELECT id,excerpt FROM recruitment.evidence_items
-               WHERE org_id=%s AND application_id=%s AND reviewer_id IS NOT NULL ORDER BY id DESC LIMIT %s""",
-            (org_id, application_id, MAX_EVIDENCE - len(result)),
-        ).fetchall()
         result.extend(asdict(Evidence(row["id"], "verified", row["excerpt"], "review")) for row in reviews)
         documents = conn.execute(
             """SELECT ar.resume_id,p.parsed_object_key,p.parser_version

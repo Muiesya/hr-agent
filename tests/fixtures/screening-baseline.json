@@ -1,0 +1,63 @@
+{
+  "datasetVersion": "screening-synthetic-v1",
+  "rubricVersion": "python-delivery-rubric-v1",
+  "modelVersion": "fixture-model-output-v1",
+  "cases": [
+    {
+      "id": "documented",
+      "evidence": [{"id": 1, "field": "skills", "excerpt": "Python", "source": "resume"}],
+      "hard": "met",
+      "route": "hr_review",
+      "model": {"requirements": [], "dimensions": [{"id": 1, "status": "scored", "score": 80, "rationale": "Evidence shows Python usage", "strengths": "Documented skill", "limitations": "Scope unverified", "citations": [{"id": 1, "quote": "Python"}]}]},
+      "modelValid": true
+    },
+    {
+      "id": "known-missing",
+      "evidence": [{"id": 1, "field": "skills", "excerpt": "SQL", "source": "resume"}],
+      "hard": "unknown",
+      "route": "needs_info",
+      "model": {"requirements": [], "dimensions": [{"id": 1, "status": "unknown", "score": null, "rationale": "Evidence unavailable", "strengths": "", "limitations": "", "citations": []}]},
+      "modelValid": true
+    },
+    {
+      "id": "explicitly-unmet",
+      "evidence": [{"id": 1, "field": "response", "excerpt": "No Python experience", "source": "response"}],
+      "hard": "unmet",
+      "route": "manual_review",
+      "model": {"requirements": [], "dimensions": [{"id": 1, "status": "scored", "score": 99, "rationale": "Synthetic high-score fixture", "strengths": "", "limitations": "Required skill not met", "citations": [{"id": 1, "quote": "No Python experience"}]}]},
+      "modelValid": true
+    },
+    {
+      "id": "contradictory",
+      "evidence": [{"id": 1, "field": "skills", "excerpt": "Python", "source": "resume"}, {"id": 2, "field": "response", "excerpt": "No Python experience", "source": "response"}],
+      "hard": "conflict",
+      "route": "manual_review",
+      "model": {"requirements": [], "dimensions": [{"id": 1, "status": "conflict", "score": null, "rationale": "Answer conflicts with resume", "strengths": "", "limitations": "Review required", "citations": [{"id": 1, "quote": "Python"}, {"id": 2, "quote": "No Python experience"}]}]},
+      "modelValid": true
+    },
+    {
+      "id": "unknown-with-score",
+      "evidence": [],
+      "hard": "unknown",
+      "route": null,
+      "model": {"requirements": [], "dimensions": [{"id": 1, "status": "unknown", "score": 50, "rationale": "Synthetic invalid fixture", "strengths": "", "limitations": "", "citations": []}]},
+      "modelValid": false
+    },
+    {
+      "id": "unowned-source",
+      "evidence": [{"id": 1, "field": "skills", "excerpt": "Python", "source": "resume"}],
+      "hard": "met",
+      "route": null,
+      "model": {"requirements": [], "dimensions": [{"id": 1, "status": "scored", "score": 80, "rationale": "Synthetic invalid fixture", "strengths": "", "limitations": "", "citations": [{"id": 2, "quote": "Python"}]}]},
+      "modelValid": false
+    },
+    {
+      "id": "fabricated-quote",
+      "evidence": [{"id": 1, "field": "skills", "excerpt": "Python", "source": "resume"}],
+      "hard": "met",
+      "route": null,
+      "model": {"requirements": [], "dimensions": [{"id": 1, "status": "scored", "score": 80, "rationale": "Synthetic invalid fixture", "strengths": "", "limitations": "", "citations": [{"id": 1, "quote": "Invented project"}]}]},
+      "modelValid": false
+    }
+  ]
+}

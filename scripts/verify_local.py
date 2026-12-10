@@ -1,0 +1,73 @@
+"""Run local quality checks from a repository checkout."""
+
+import argparse
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def run_step(label, *args, env=None):
+    print(f"Running {label}", flush=True)
+    try:
+        result = subprocess.run([sys.executable, *args], cwd=ROOT, env=env)
+    except OSError as error:
+        print(f"Failed {label}: {error}", file=sys.stderr)
+        raise SystemExit(1) from error
+    if result.returncode:
+        print(f"Failed {label} (exit {result.returncode})", file=sys.stderr)
+        raise SystemExit(result.returncode if result.returncode > 0 else 1)
+
+
+def concurrency_environment(dsn):
+    from psycopg import Error, pq
+    from psycopg.conninfo import conninfo_to_dict
+
+    # The existing concurrency runner connects through libpq's environment.
+    envvars = {option.keyword.decode(): option.envvar.decode()
+               for option in pq.Conninfo.get_defaults() if option.envvar}
+    try:
+        settings = conninfo_to_dict(dsn)
+    except Error:
+        raise ValueError("invalid HR_AGENT_CONCURRENCY_DSN") from None
+    unsupported = settings.keys() - envvars.keys()
+    if unsupported:
+        raise ValueError(f"DSN options without libpq environment equivalents: {', '.join(sorted(unsupported))}")
+    return {**os.environ, **{envvars[key]: value for key, value in settings.items()}}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--migrate", action="store_true",
+                        help="migrate the fresh database in HR_AGENT_TEST_DSN and check invariants")
+    args = parser.parse_args(argv)
+
+    run_step("Python compilation", "-m", "compileall", "-q", "hr_agent", "tests")
+    if args.migrate:
+        test_dsn = os.getenv("HR_AGENT_TEST_DSN")
+        if not test_dsn:
+            parser.error("--migrate requires HR_AGENT_TEST_DSN")
+        run_step("test database migration and invariants", "-m", "hr_agent.migrate", "--check-invariants",
+                 env={**os.environ, "HR_AGENT_ADMIN_DSN": test_dsn})
+    run_step("pytest", "-m", "pytest", "-q", "-rs", "--strict-markers")
+
+    concurrency_dsn = os.getenv("HR_AGENT_CONCURRENCY_DSN")
+    if concurrency_dsn or os.getenv("PGDATABASE"):
+        try:
+            env = concurrency_environment(concurrency_dsn) if concurrency_dsn else None
+        except (ImportError, ValueError) as error:
+            print(f"Failed concurrency test configuration: {error}", file=sys.stderr)
+            return 1
+        run_step("database concurrency tests", "database/tests/concurrent_transactions.py", env=env)
+    else:
+        print("Skipping database concurrency tests (set HR_AGENT_CONCURRENCY_DSN or PGDATABASE)", flush=True)
+
+    run_step("screening benchmark", "-m", "hr_agent.benchmark", "tests/fixtures/screening-baseline.json")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

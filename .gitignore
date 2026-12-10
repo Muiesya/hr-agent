@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+pytest-of-*/
+hr-agent-t1-*/
+hr-agent-t2-*/
+.venv/
+*.egg-info/
+build/
+dist/
+.env
+.env.local
+.local-db01-runtime/
+*.tgz
+screening-results.json

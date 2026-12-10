@@ -1,0 +1,122 @@
+# ARCH-01 API 契约
+
+## 公共规则
+
+- 基础路径为 `/api/v1`。下表 HR 路径相对 `/api/v1/organizations/{orgId}`。ID 是字符串，数据库整数按十进制字符串传输，客户端按不透明值处理。日期时间采用 UTC RFC 3339。
+- HR API 使用经验证的会话。组织参数只选择目标，服务校验成员身份与岗位权限。公开投递使用岗位范围凭证。Webhooks 使用供应商签名和接收账号映射。Worker 使用内部命令契约，HTTP 不暴露内部命令。
+- 读成功返回 `200`，同步新增返回 `201` 和 `Location`，异步接受返回 `202`、任务 ID 及状态查询链接。错误使用统一结构，响应和日志都不返回原始个人信息或供应商错误正文。
+- 集合响应为 `items` 和 `nextCursor`。默认 `limit=25`，上限 100。游标绑定组织、权限和筛选参数。默认按创建时间和稳定 ID 倒序，同一游标沿固定排序继续读取。
+- HR 和候选人的 POST 命令要求 `Idempotency-Key`，以组织、调用者、操作及键去重。重复相同请求返回首次结果，同键不同请求返回 `409 idempotency_conflict`。邮件回调以验真的渠道账号及供应商请求标识去重。独立的领域约束保护入库、决策和出站行为。持久化幂等记录与受理的业务事务提交。涉及可变资源的写入另外校验 `expectedVersion`，版本过时返回 `409 stale_version`。
+- 下表输入和输出列给出需要的字段，带 `?` 为选填字段。非法、意外或无权访问的字段均在业务执行前拒绝。
+
+## HR 路径
+
+| 操作 ID | 方法与路径 | 请求主体或查询 | 成功结果 | 权限 |
+| --- | --- | --- | --- | --- |
+| jobs.list | GET /jobs | status?, cursor?, limit? | 200 Job[] 分页 | 成员与可读岗位 |
+| jobs.create | POST /jobs | title, jd, openings, salaryRange? | 201 Job，包含草稿版本 | 授权创建岗位的 HR |
+| jobs.get | GET /jobs/{jobId} | 无 | 200 Job，包含当前版本 | 岗位 HR |
+| jobs.draft | POST /jobs/{jobId}/versions | expectedVersion, title, jd, openings, salaryRange?, requirements, dimensions | 201 JobVersion | 岗位 HR |
+| jobs.publish | POST /jobs/{jobId}/versions/{version}/publish | expectedVersion | 200 JobVersion | 岗位 HR |
+| jobs.invitation | POST /jobs/{jobId}/invitations | days? | 201 带限时凭证的投递链接 | 岗位 HR |
+| jobs.close | POST /jobs/{jobId}/closures | expectedVersion, reason | 200 Job | 岗位 HR |
+| jobs.mailAccounts | GET /jobs/{jobId}/communication-accounts | 无 | 200 已授权账号清单 | 岗位 HR |
+| intake.create | POST /jobs/{jobId}/upload-sessions | files，见 FileDeclaration | 201 UploadSession | 岗位 HR |
+| intake.submit | POST /jobs/{jobId}/imports | uploadSessionId, files，见 UploadedFile | 202 IntakeReceipt | 岗位 HR |
+| intake.get | GET /jobs/{jobId}/imports/{importId} | 无 | 200 IntakeReceipt，含逐文件状态 | 岗位 HR |
+| candidates.get | GET /jobs/{jobId}/candidates/{candidateId} | 无 | 200 CandidateCard，仅显示授权岗位资料 | 岗位 HR |
+| candidates.reviewMerge | POST /jobs/{jobId}/candidate-merge-reviews | sourceCandidateId, targetCandidateId, decision, reason | 201 MergeReview | 对两边资料有复核权限的 HR |
+| applications.list | GET /jobs/{jobId}/applications | route?, status?, cursor?, limit? | 200 Application[] 分页 | 岗位 HR |
+| applications.get | GET /jobs/{jobId}/applications/{applicationId} | 无 | 200 Application | 岗位 HR |
+| applications.withdraw | POST /jobs/{jobId}/applications/{applicationId}/withdrawals | expectedVersion, reason | 201 Withdrawal | 可代录撤回的岗位 HR |
+| evaluations.list | GET /applications/{applicationId}/evaluations | cursor?, limit? | 200 Evaluation[] 分页 | 对应岗位 HR |
+| evaluations.create | POST /applications/{applicationId}/evaluations | jobVersion, expectedVersion | 202 EvaluationAccepted，含 runId 与 statusUrl | 对应岗位 HR |
+| evaluations.get | GET /applications/{applicationId}/evaluations/{runId} | 无 | 200 Evaluation，包含条件和维度结果 | 对应岗位 HR |
+| evidence.get | GET /applications/{applicationId}/evidence/{evidenceId} | 无 | 200 Evidence，含授权片段和位置 | 对应岗位 HR |
+| evidence.download | GET /applications/{applicationId}/evidence/{evidenceId}/source | 无 | 200 DownloadGrant，或 410 evidence_unavailable | 对应岗位 HR 且原件可读 |
+| routing.history | GET /applications/{applicationId}/routing-decisions | cursor?, limit? | 200 当前决定、申请版本、历史分页 | 对应岗位 HR |
+| routing.override | POST /applications/{applicationId}/routing-decisions | runId, previousDecisionId, route, expectedVersion, reason | 201 RoutingDecision | 对应岗位 HR |
+| reviews.create | POST /applications/{applicationId}/reviews | runId, decision, reason, scoreRevisions? | 201 EvaluationReview | 对应岗位 HR |
+| recommendations.create | POST /jobs/{jobId}/recommendations | jobVersion, profileVersion? | 201 批次 ID 与 statusUrl | 岗位 HR |
+| recommendations.get | GET /jobs/{jobId}/recommendations/{batchId} | cursor?, limit? | 200 RecommendationBatch，含推荐项分页 | 岗位 HR |
+| decisions.create | POST /applications/{applicationId}/decisions | runId, reviewId, decision, expectedVersion, reason | 201 ApplicationDecision | 对应岗位 HR |
+| threads.list | GET /applications/{applicationId}/threads | cursor?, limit? | 200 Thread[] 分页 | 对应岗位 HR |
+| threads.create | POST /applications/{applicationId}/threads | accountId, standardTopics? | 201 Thread | 对应岗位 HR |
+| threads.messages | GET /threads/{threadId}/messages | cursor?, limit? | 200 Message[] 分页 | 对应岗位 HR |
+| threads.takeover | POST /threads/{threadId}/takeovers | expectedVersion, reason | 201 Takeover，含已派发动作列表 | 对应岗位 HR |
+| outbound.list | GET /threads/{threadId}/outbound-actions | 无 | 200 OutboundAction[]，最近 100 条 | 对应岗位 HR |
+| outbound.draft | POST /threads/{threadId}/outbound-actions | recipient, body, mode, previousActionId?, verificationRequestId? | 201 OutboundAction，不发送 | 对应岗位 HR |
+| outbound.approve | POST /outbound-actions/{actionId}/approvals | version, decision, reason? | 201 Approval | 可审批的对应岗位 HR |
+| tasks.get | GET /tasks/{taskId} | 无 | 200 Task，含状态及检查点 | 对应岗位 HR |
+| tasks.transition | POST /tasks/{taskId}/transitions | expectedVersion, command, reason | 200 Task，或待恢复条件 | 对应岗位 HR |
+| audit.list | GET /jobs/{jobId}/audit-events | objectId?, cursor?, limit? | 200 AuditEvent[] 分页 | 对应岗位的授权审计角色 |
+
+## 投递及入站
+
+| 操作 ID | 方法与路径（相对 /api/v1） | 输入 | 成功结果 |
+| --- | --- | --- | --- |
+| publicIntake.create | POST /public/jobs/{publicJobKey}/upload-sessions | 岗位投递凭证和 FileDeclaration | 201 UploadSession，限本人及该岗位 |
+| publicIntake.job | GET /public/jobs/{publicJobKey} | 岗位投递凭证 | 200 已发布的岗位说明和资料处理说明 |
+| publicIntake.submit | POST /public/jobs/{publicJobKey}/applications | uploadSessionId, files, contact, privacyNoticeVersion | 202 公共 IntakeReceipt，仅返回回执和状态查询凭证 |
+| publicIntake.status | GET /public/submissions/{receiptId} | 回执查询凭证 | 200 已接收、处理中或无法处理，无内部评估数据 |
+| mail.receive | POST /webhooks/mail/{provider} | 签名、发送时间、供应商请求标识及正文 | 202 持久化已验证回调。重放同一事件返回同样结果 |
+
+上传会话仅包含短时签名地址、方法、期望大小及文件键，具体对象存储的参数对业务客户端透明。确认入库时服务核对文件归属、大小、摘要与 MIME。单次上传失败不抹除同批其他文件的处理状态。禁止由客户端指定任意对象存储位置。
+
+## DTO 与状态
+
+| DTO | 字段和约束 |
+| --- | --- |
+| Job / JobVersion | Job 给出 id、status、currentVersion、draftVersion。版本给出 version、publicationStatus、title、jd、openings、salaryRange、requirements、dimensions。要求含 id、kind（required/preferred/bonus）、description、keyEvidence。维度含 id、name、rubric、weight |
+| FileDeclaration / UploadedFile | FileDeclaration 逐项给 filename、mediaType、sizeBytes。UploadedFile 给 fileId、contentDigest。文件 ID 由上传会话发放。初版接收 PDF 与 DOCX，其他 Word 格式需经解析器验证后开放 |
+| UploadSession / IntakeReceipt | UploadSession 给 id、expiresAt、uploads，每项含 fileId、uploadUrl、requiredHeaders。IntakeReceipt 给 id、status，HR 可见文件级 fileId、status、applicationId?、errorCode? |
+| CandidateCard / Application | 档案给 candidateId、displayName、authorizedResumeIds。申请给 id、jobId、candidateId、version、status、activeRoute、currentRunId? |
+| Evaluation / Evidence | Evaluation 给 runId、jobVersion、status、evaluatorVersion、requirements（id、result、reason、evidenceIds）、dimensions（id、status、score、rationale、limitations、evidenceIds）。Evidence 给 id、sourceType、sourceVersion、locator、excerpt、questionId?、responseRound?。分数为 0 到 100 或未知时为 null |
+| RoutingDecision / EvaluationReview | 分流给 decisionId、runId、ruleVersion、route、reason、supersedesId?。复核给 reviewId、runId、reviewerId、decision、reason。scoreRevisions 每项含 scoreId、revisedScore、evidenceId、reason |
+| RecommendationBatch / ApplicationDecision | 批次给 batchId、jobVersion、items、nextCursor，推荐项含 applicationId、runId、rank、evidenceIds、risks、unknowns。推进决定给 decisionId、runId、reviewId、decision（advance/hold/close）、decidedAt |
+| Thread / Message / OutboundAction | Thread 含 id、mode、version。Message 含 id、direction、recordedAt、bodyPreview、verificationRequestId?。OutboundAction 含 id、threadId、version、mode（first_contact/standard_follow_up）、status、approvalId?、receiptState? |
+| Approval / Takeover / Task | Approval 含 id、actionId、version、decision（approved/denied）、decidedAt。Takeover 含 threadId、version、alreadyDispatchedActionIds。Task 含 id、status、version、currentStep、attempt、lastError?、nextAllowedCommands |
+| 其余输出 | MergeReview 含 id、decision、reviewerId。Withdrawal 含 id、applicationId、withdrawnAt。DownloadGrant 含 url、expiresAt。TaskAccepted 含 taskId、statusUrl。AuditEvent 含 id、actor、reason、versionBefore?、versionAfter?、occurredAt |
+
+分流路由为 `hr_review`、`needs_info`、`manual_review`。条件为 `met`、`unmet`、`unknown`、`conflict`。任务为 `queued`、`running`、`paused`、`succeeded`、`failed`、`cancelled`。出站为 `draft`、`dispatching`、`unknown`、`sent`、`failed`、`cancelled`。任务转换命令为 `pause`、`resume`、`cancel`。
+
+## 错误、幂等与重试
+
+```json
+{
+  "error": {
+    "code": "stale_version",
+    "message": "请刷新后重试",
+    "requestId": "req_001",
+    "retryable": false
+  }
+}
+```
+
+| HTTP | 代码 | 客户端行为 |
+| --- | --- | --- |
+| 400 | invalid_request | 纠正字段或游标 |
+| 401 | authentication_required | 重新验证身份 |
+| 403 | operation_forbidden | 停止操作，当前可见对象仍受权限约束 |
+| 404 | resource_not_found | 对象不存在或不可见 |
+| 409 | stale_version / idempotency_conflict / invalid_transition / approval_required / dispatch_unknown | 刷新或转人工核对。重复原请求应继续使用原键 |
+| 410 | evidence_unavailable | 显示原证据已失效，保留可访问的评估摘要 |
+| 413 | file_too_large | 更换符合大小限制的文件 |
+| 415 | unsupported_format | 更换支持的文件格式 |
+| 422 | unprocessable_evidence | 录入可复核资料，保留待验证状态 |
+| 429 | rate_limited | 读取 Retry-After |
+| 503 | provider_unavailable | 按 Retry-After 或产品重试策略处理。未知派发走核对 |
+
+## 内部调用
+
+Worker 命令信封包含 `taskId, stepId, generation, operation, idempotencyKey, inputRef`。服务从可信任务和资源记录得到组织、岗位、候选人和授权。工具注册按步骤限制，分别定义结构化输入及结果，拒绝未知操作和额外字段。
+
+| 操作 | 输入 Schema | 输出 Schema | 初始超时与重试 |
+| --- | --- | --- | --- |
+| ParseResume | resumeId, parserVersion | parserVersion, parsedObjectRef, missingFields[], warnings[] | 60 秒，临时故障按预算重试 |
+| EvaluateApplication | runId, jobVersion, evidenceIds[], modelVersion, promptVersion | requirements[] 与 dimensions[]，每项按上述评估 DTO，外加 modelVersion、promptVersion、usage | 45 秒，结构错误最多修正一次，临时故障按预算重试 |
+| DraftQuestion | verificationRequestId, allowedTopic, missingRequirementIds[] | body, questionId, missingRequirementIds[] | 30 秒，输出经业务规则检查后保存为草稿 |
+| DispatchEmail | actionId, claimedGeneration | providerMessageId?，outcome（sent/definite_failure/unknown），providerCode? | 15 秒，超时为 unknown，不直接重发 |
+| ReconcileEmail | actionId, providerMessageId? | outcome（sent/definite_failure/unknown），checkedAt | 15 秒，可安全重试查询，超过预算移交 HR |
+
+工具结果错误使用 `code, requestId, retryable, safeMessage`。回执以服务端保存的动作标识关联，工具不接受来自模型的收件人、租户 ID、发送权限或认证凭据。预算、阈值和供应商能力按运行记录保存版本。

@@ -65,7 +65,7 @@ def request_error(code, http_status):
     )
 
 
-def create_app(service, tokens, evaluation=None, routing=None, hr_review=None, communications=None, jobs=None):
+def create_app(service, tokens, evaluation=None, routing=None, hr_review=None, communications=None, jobs=None, *, erasure=None):
     app = FastAPI(title="HR Agent Intake")
     hr_scope = "/api/v1/organizations/{org_id}/jobs/{job_id}"
     public_scope = "/api/v1/public/jobs/{public_job_key}"
@@ -173,6 +173,11 @@ def create_app(service, tokens, evaluation=None, routing=None, hr_review=None, c
         from .hr_api import install_hr_routes
 
         install_hr_routes(app, hr_review, hr_actor)
+
+    if erasure is not None:
+        from .hr_api import install_erasure_routes
+
+        install_erasure_routes(app, erasure, hr_actor)
     if communications is not None:
         from .communication_api import install_communication_routes
 

@@ -6,6 +6,7 @@ import os
 from .api import create_app
 from .auth import TokenCodec
 from .communication import CommunicationService
+from .erasure import ErasureService
 from .evaluation import EvaluationService
 from .hr_review import HRReviewService
 from .ingest import IntakeService
@@ -30,7 +31,7 @@ def application():
     return create_app(intake, tokens, build_evaluation(intake), RoutingService(intake), HRReviewService(intake),
                       build_mail(intake), JobService(intake, tokens,
                                                    os.getenv("HR_AGENT_PRIVACY_VERSION", "pilot-v1"),
-                                                   os.getenv("HR_AGENT_PRIVACY_NOTICE")))
+                                                   os.getenv("HR_AGENT_PRIVACY_NOTICE")), erasure=ErasureService(intake))
 
 
 def build_mail(intake):

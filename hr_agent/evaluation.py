@@ -27,7 +27,7 @@ class EvaluationService:
 
     def application(self, conn, actor, application_id, *, lock=False):
         row = conn.execute(
-            """SELECT job_id,revision,withdrawn_at FROM recruitment.applications WHERE org_id=%s AND id=%s"""
+            """SELECT job_id,revision,withdrawn_at,erasure_started_at FROM recruitment.applications WHERE org_id=%s AND id=%s"""
             + (" FOR UPDATE" if lock else ""), (actor.org_id, application_id),
         ).fetchone()
         if not row:
@@ -218,7 +218,7 @@ class EvaluationService:
                     raise EvaluationError("evaluator_version_changed")
                 deadline = monotonic() + MODEL_TIMEOUT_SECONDS
                 raw = self.model.evaluate(payload)
-                raw_key = self.save_model_output(raw, f"{lease}.evaluation.json")
+                raw_key = self.save_model_output(run, lease, raw, f"{lease}.evaluation.json")
                 validation = ([row["id"] for row in payload["requirements"]],
                               [row["id"] for row in payload["dimensions"]], evidence)
                 try:
@@ -236,7 +236,7 @@ class EvaluationService:
                         raw = self.model.evaluate({**payload, "instructions": instructions})
                     else:
                         raw = repair(payload, error.code, timeout=remaining)
-                    raw_key = self.save_model_output(raw, f"{lease}.repair.evaluation.json")
+                    raw_key = self.save_model_output(run, lease, raw, f"{lease}.repair.evaluation.json")
                     model = validate_model(raw, *validation)
             else:
                 model = ModelResult(requirements=[], dimensions=[])
@@ -244,14 +244,22 @@ class EvaluationService:
         except EvaluationError as error:
             self.fail(run, lease, error.code, raw_key)
 
-    def save_model_output(self, raw, key):
+    def save_model_output(self, run, lease, raw, key):
         try:
             serialized = json.dumps(raw, ensure_ascii=False, separators=(",", ":")).encode()
         except (ValueError, TypeError, RecursionError):
             raise EvaluationError("invalid_model_output") from None
         if len(serialized) > MAX_RESPONSE_BYTES:
             raise EvaluationError("invalid_model_output")
-        self.intake.write_object(self.intake.root / key, serialized)
+        with self.intake.transaction(run["org_id"]) as conn:
+            boundary = conn.execute(
+                """SELECT a.erasure_started_at,r.worker_lease FROM recruitment.applications a
+                   JOIN recruitment.evaluation_runs r ON (r.org_id,r.application_id)=(a.org_id,a.id)
+                   WHERE (r.org_id,r.id)=(%s,%s) FOR UPDATE OF a""", (run["org_id"], run["id"]),
+            ).fetchone()
+            if not boundary or boundary["erasure_started_at"] or boundary["worker_lease"] != lease:
+                raise EvaluationError("data_erased" if boundary and boundary["erasure_started_at"] else "stale_version")
+            self.intake.write_object(self.intake.root / key, serialized)
         return key
 
     def reserve_repair(self, run, lease, raw_key):
@@ -260,7 +268,9 @@ class EvaluationService:
             return conn.execute(
                 """UPDATE recruitment.evaluation_runs SET output_object_key=%s
                    WHERE org_id=%s AND id=%s AND worker_lease=%s AND leased_until > now()
-                     AND output_object_key IS NULL RETURNING id""",
+                     AND output_object_key IS NULL AND NOT EXISTS (
+                       SELECT FROM recruitment.applications a WHERE (a.org_id,a.id)=(evaluation_runs.org_id,evaluation_runs.application_id)
+                         AND a.erasure_started_at IS NOT NULL) RETURNING id""",
                 (raw_key, run["org_id"], run["id"], lease),
             ).fetchone() is not None
 
@@ -415,7 +425,7 @@ class EvaluationService:
 
     def evidence(self, actor, application_id, evidence_id):
         with self.intake.transaction(actor.org_id) as conn:
-            self.application(conn, actor, application_id)
+            application = self.application(conn, actor, application_id)
             row = conn.execute(
                 """SELECT e.excerpt,e.locator,e.resume_id,e.response_id,r.version,r.object_key,f.media_type
                    FROM recruitment.evidence_items e
@@ -429,6 +439,8 @@ class EvaluationService:
             ).fetchone()
             if not row:
                 raise IntakeError(404, "resource_not_found")
+            if application["erasure_started_at"] or row["locator"].get("erased"):
+                raise IntakeError(410, "evidence_unavailable")
             source_type, confidence = ("resume", "source_text") if row["resume_id"] else (
                 ("response", "candidate_statement") if row["response_id"] else ("review", "hr_verified")
             )

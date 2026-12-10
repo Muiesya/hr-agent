@@ -438,6 +438,9 @@ class IntakeService:
             ).fetchone()
             if accessible["matches"] != 2:
                 raise IntakeError(404, "resource_not_found")
+            if conn.execute("SELECT 1 FROM recruitment.candidates WHERE org_id=%s AND id=ANY(%s) "
+                            "AND erasure_started_at IS NOT NULL", (actor.org_id, [source_id, target_id])).fetchone():
+                raise IntakeError(409, "invalid_transition")
             if self.canonical_candidate(conn, actor.org_id, source_id) != source_id or (
                 self.canonical_candidate(conn, actor.org_id, target_id) != target_id
             ):

@@ -148,6 +148,7 @@ def dimension(anchors):
 @pytest.mark.parametrize("invalid_part", ["quote", "score"])
 @pytest.mark.parametrize("repair_valid", [True, False])
 def test_process_repairs_once_and_preserves_original_output(tmp_path, invalid_part, repair_valid):
+    from contextlib import nullcontext
     from hr_agent.evaluation import EvaluationService
     from hr_agent.model_gateway import PROMPT_VERSION
 
@@ -163,7 +164,14 @@ def test_process_repairs_once_and_preserves_original_output(tmp_path, invalid_pa
     snapshot = {"job": {}, "modelVersion": model.version, "promptVersion": PROMPT_VERSION,
                 "requirements": [], "dimensions": [{"id": 3}],
                 "evidence": [{"id": 10, "field": "skills", "excerpt": "Python", "source": "resume"}]}
-    service.claim = Mock(return_value={"id": 1, "org_id": 1, "input_snapshot": snapshot, "output_object_key": None})
+    def claim(org_id, run_id, lease):
+        connection = Mock(**{"execute.return_value.fetchone.return_value": {
+            "worker_lease": lease, "erasure_started_at": None,
+        }})
+        intake.transaction = lambda _: nullcontext(connection)
+        return {"id": run_id, "org_id": org_id, "input_snapshot": snapshot, "output_object_key": None}
+
+    service.claim = claim
     service.reserve_repair = Mock(return_value=True)
     service.finish = Mock()
     service.fail = Mock()

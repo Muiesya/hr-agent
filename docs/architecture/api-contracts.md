@@ -37,6 +37,8 @@
 | evidence.record | POST /applications/{applicationId}/evidence | excerpt（1 至 8000 字符）, source（phone_screen、reference_check 或 manual_verification）, note（1 至 2000 字符） | 201 含 id、applicationId、field、locator、version 和 Location 响应头 | 对应岗位 HR，申请未撤回 |
 | evidence.get | GET /applications/{applicationId}/evidence/{evidenceId} | 无 | 200 Evidence，含授权片段和位置 | 对应岗位 HR |
 | evidence.download | GET /applications/{applicationId}/evidence/{evidenceId}/source | 无 | 200 DownloadGrant，或 410 evidence_unavailable | 对应岗位 HR 且原件可读 |
+| erasure.create | POST /jobs/{jobId}/candidates/{candidateId}/erasure-requests | reason（1 至 2000 字符） | 201 ErasureReceipt 和 Location 响应头 | 拥有该岗位授权的 HR 或管理员 |
+| erasure.get | GET /jobs/{jobId}/erasure-requests/{requestId} | 无 | 200 ErasureReceipt | 请求对应岗位的授权 HR 或管理员 |
 | routing.history | GET /applications/{applicationId}/routing-decisions | cursor?, limit? | 200 当前决定、申请版本、历史分页 | 对应岗位 HR |
 | routing.override | POST /applications/{applicationId}/routing-decisions | runId, previousDecisionId, route, expectedVersion, reason | 201 RoutingDecision | 对应岗位 HR |
 | reviews.create | POST /applications/{applicationId}/reviews | runId, decision, reason, scoreRevisions? | 201 EvaluationReview | 对应岗位 HR |
@@ -59,6 +61,14 @@
 验证状态只能从 `pending` 转为 `declined` 或 `expired`。这两种状态只记录验证事实并写审计，现有评分与回复保持原状。录入人工证据时，服务端记录核验人和来源，审计保存 `note`。返回的 `version` 为新的申请版本，可用于创建下一次评估。人工证据以 `field="verified"` 进入新快照，既有快照保持原状。
 
 上述两个 POST 都要求 `Idempotency-Key`。回执按租户、岗位、操作者、申请和操作隔离。同键同参回放原回执，同键异参返回 `409 idempotency_conflict`。岗位无权或跨租户返回 `404 resource_not_found`。申请撤回后写入返回 `409 invalid_transition`，授权 HR 仍可查看历史问题。新键请求已结束的问题也返回 `409 invalid_transition`。
+
+### 个人数据删除
+
+删除申请要求 `Idempotency-Key`。同一操作者对同一候选人使用同键同参时，返回同一请求的当前状态。参数改变返回 `409 idempotency_conflict`。`ErasureReceipt` 返回 `id`、`candidateId`、`status`、`requestedAt`、`completedAt` 和 `resultSummary`。`resultSummary` 仅在完成后返回，包含 `objects`、`stoppedWork`、`database` 三组计数。`objects` 按原件、解析文本、模型输出和邮件分别记录本次执行盘点、删除及已不存在的数量。
+
+为独立登录角色应用 `database/roles/erasure_operator.sql`，将 `:"erasure_role"` 绑定到该角色。执行器使用 `HR_AGENT_ERASURE_DSN` 与 `HR_AGENT_OBJECT_DIR`，以 `python -m hr_agent.erasure --org <id> --request <id>` 执行。通过 `--min-age-seconds` 或 `HR_AGENT_ERASURE_MIN_AGE_SECONDS` 明确设置审批后的最短等待时间。等待期届满后才开始新清理，暂时失败的 `running` 请求可用相同参数重跑。普通运行时只能申请和读回执。
+
+清理作用于组织内该候选人及其归并档案的关联资料。开始清理后停止新评估及未派发的外联，证据详情和下载返回 `410 evidence_unavailable`。已经交付供应商的请求无法由清理器撤回，回执记录这类动作数量。历史分数、审批和审计事件主体保留，涉及申请的审计文本、模型说明与证据摘录会脱敏。同批表单关联其他候选人时保留共享表单数据，并在回执中单列计数。旧版未登记且已失去关联的模型文件，以及供应商侧副本，需要按企业保留政策单独处理。
 
 ## 投递及入站
 

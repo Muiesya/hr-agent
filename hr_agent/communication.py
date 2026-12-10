@@ -386,11 +386,17 @@ class CommunicationService:
                 (status, outcome.receipt if status == "sent" else None, org_id, claim["actionId"], status),
             )
             if status == "sent":
-                action = conn.execute(
-                    "SELECT body FROM recruitment.outbound_actions WHERE org_id=%s AND id=%s", (org_id, claim["actionId"]),
+                application = conn.execute(
+                    """SELECT a.erasure_started_at FROM recruitment.applications a JOIN recruitment.communication_threads t
+                       ON (t.org_id,t.application_id)=(a.org_id,a.id) WHERE (t.org_id,t.id)=(%s,%s) FOR UPDATE OF a""",
+                    (org_id, claim["threadId"]),
                 ).fetchone()
-                self.archive(conn, org_id, claim["accountId"], claim["threadId"], outcome.receipt, "outbound",
-                             action["body"], action_id=claim["actionId"])
+                if not application["erasure_started_at"]:
+                    action = conn.execute(
+                        "SELECT body FROM recruitment.outbound_actions WHERE org_id=%s AND id=%s", (org_id, claim["actionId"]),
+                    ).fetchone()
+                    self.archive(conn, org_id, claim["accountId"], claim["threadId"], outcome.receipt, "outbound",
+                                 action["body"], action_id=claim["actionId"])
             error = {"sent": None, "failed": "provider_rejected", "unknown": "provider_outcome_unknown"}[status]
             delay = 30 * claim["attempt"] if status == "unknown" and claim["attempt"] < MAX_ATTEMPTS else None
             conn.execute(
@@ -626,6 +632,14 @@ class CommunicationService:
             if len(matches) != 1:
                 raise IntakeError(409, "reply_needs_matching")
             action = matches[0]
+            conn.execute("SELECT id FROM recruitment.communication_threads WHERE (org_id,id)=(%s,%s) FOR UPDATE",
+                         (org_id, action["thread_id"]))
+            application = conn.execute(
+                "SELECT erasure_started_at FROM recruitment.applications WHERE (org_id,id)=(%s,%s) FOR UPDATE",
+                (org_id, action["application_id"]),
+            ).fetchone()
+            if application["erasure_started_at"]:
+                return
             self.archive(conn, org_id, account["id"], action["thread_id"], payload["messageId"],
                          "inbound", payload["body"], reply_to=action["id"], digest=digest)
             if action["verification_request_id"]:

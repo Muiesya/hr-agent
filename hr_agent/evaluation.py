@@ -4,12 +4,15 @@ import json
 import re
 import uuid
 from dataclasses import asdict
+from time import monotonic
 
 from psycopg.types.json import Jsonb
 
 from .evaluation_rules import Evidence, EvaluationError, ModelResult, determine_hard, validate_model
 from .ingest import IntakeError, fingerprint
-from .model_gateway import INSTRUCTIONS, MAX_RESPONSE_BYTES, PROMPT_VERSION, RULE_VERSION
+from .model_gateway import (
+    INSTRUCTIONS, MAX_RESPONSE_BYTES, MODEL_TIMEOUT_SECONDS, PROMPT_VERSION, REPAIR_HINT, RULE_VERSION,
+)
 
 MODEL_FIELDS = ("education", "work", "projects", "skills")
 MAX_EVIDENCE = 100
@@ -203,7 +206,7 @@ class EvaluationService:
             return
         snapshot = run["input_snapshot"]
         evidence = {item["id"]: Evidence(**item) for item in snapshot["evidence"]}
-        raw_key = None
+        raw_key = run["output_object_key"]
         try:
             hard_results = {
                 row["id"]: determine_hard(row, evidence.values())
@@ -213,19 +216,53 @@ class EvaluationService:
             if evidence and (payload["requirements"] or payload["dimensions"]):
                 if snapshot["modelVersion"] != self.model.version or snapshot["promptVersion"] != PROMPT_VERSION:
                     raise EvaluationError("evaluator_version_changed")
+                deadline = monotonic() + MODEL_TIMEOUT_SECONDS
                 raw = self.model.evaluate(payload)
-                serialized = json.dumps(raw, ensure_ascii=False, separators=(",", ":")).encode()
-                if len(serialized) > MAX_RESPONSE_BYTES:
-                    raise EvaluationError("invalid_model_output")
-                raw_key = str(lease) + ".evaluation.json"
-                self.intake.write_object(self.intake.root / raw_key, serialized)
-                model = validate_model(raw, [row["id"] for row in payload["requirements"]],
-                                       [row["id"] for row in payload["dimensions"]], evidence)
+                raw_key = self.save_model_output(raw, f"{lease}.evaluation.json")
+                validation = ([row["id"] for row in payload["requirements"]],
+                              [row["id"] for row in payload["dimensions"]], evidence)
+                try:
+                    model = validate_model(raw, *validation)
+                except EvaluationError as error:
+                    if (error.code != "invalid_model_output" or run["output_object_key"] or monotonic() >= deadline
+                            or not self.reserve_repair(run, lease, raw_key)):
+                        raise
+                    remaining = deadline - monotonic()
+                    if remaining <= 0:
+                        raise
+                    repair = getattr(self.model, "repair", None)
+                    if repair is None:
+                        instructions = f"{payload['instructions']}\n{REPAIR_HINT}"
+                        raw = self.model.evaluate({**payload, "instructions": instructions})
+                    else:
+                        raw = repair(payload, error.code, timeout=remaining)
+                    raw_key = self.save_model_output(raw, f"{lease}.repair.evaluation.json")
+                    model = validate_model(raw, *validation)
             else:
                 model = ModelResult(requirements=[], dimensions=[])
             self.finish(run, lease, hard_results, model, raw_key)
         except EvaluationError as error:
             self.fail(run, lease, error.code, raw_key)
+
+    def save_model_output(self, raw, key):
+        try:
+            serialized = json.dumps(raw, ensure_ascii=False, separators=(",", ":")).encode()
+        except (ValueError, TypeError, RecursionError):
+            raise EvaluationError("invalid_model_output") from None
+        if len(serialized) > MAX_RESPONSE_BYTES:
+            raise EvaluationError("invalid_model_output")
+        self.intake.write_object(self.intake.root / key, serialized)
+        return key
+
+    def reserve_repair(self, run, lease, raw_key):
+        # A pending run with an output key has already reserved its repair, even after worker recovery.
+        with self.intake.transaction(run["org_id"]) as conn:
+            return conn.execute(
+                """UPDATE recruitment.evaluation_runs SET output_object_key=%s
+                   WHERE org_id=%s AND id=%s AND worker_lease=%s AND leased_until > now()
+                     AND output_object_key IS NULL RETURNING id""",
+                (raw_key, run["org_id"], run["id"], lease),
+            ).fetchone() is not None
 
     def finish(self, run, lease, hard, model, raw_key):
         org_id = run["org_id"]

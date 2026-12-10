@@ -45,6 +45,8 @@ def build_evaluation(intake):
         os.environ.get("HR_AGENT_MODEL_GATEWAY_URL"),
         os.environ.get("HR_AGENT_MODEL_GATEWAY_TOKEN"),
         os.environ.get("HR_AGENT_MODEL_VERSION"),
+        provider=os.environ.get("HR_AGENT_MODEL_PROVIDER", "gateway"),
+        response_format=os.environ.get("HR_AGENT_MODEL_RESPONSE_FORMAT", "json_schema"),
     ))
 
 

@@ -3,6 +3,7 @@
 import argparse
 import os
 
+from .admin import AdminService
 from .api import create_app
 from .auth import TokenCodec
 from .communication import CommunicationService
@@ -28,10 +29,11 @@ def build_service():
 def application():
     intake = build_service()
     tokens = TokenCodec(os.environ["HR_AGENT_INTAKE_SIGNING_KEY"].encode())
+    jobs = JobService(intake, tokens, os.getenv("HR_AGENT_PRIVACY_VERSION", "pilot-v1"),
+                      os.getenv("HR_AGENT_PRIVACY_NOTICE"))
+    admin = AdminService(os.environ.get("HR_AGENT_ADMIN_RUNTIME_DSN") or intake.dsn)
     return create_app(intake, tokens, build_evaluation(intake), RoutingService(intake), HRReviewService(intake),
-                      build_mail(intake), JobService(intake, tokens,
-                                                   os.getenv("HR_AGENT_PRIVACY_VERSION", "pilot-v1"),
-                                                   os.getenv("HR_AGENT_PRIVACY_NOTICE")), erasure=ErasureService(intake))
+                      build_mail(intake), jobs, erasure=ErasureService(intake), admin=admin)
 
 
 def build_mail(intake):

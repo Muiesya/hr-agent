@@ -50,11 +50,11 @@ class ErasureService:
 
     @staticmethod
     def authorize(conn, actor, job_id):
-        if actor.kind != "hr":
+        if actor.kind not in ("admin", "hr"):
             raise IntakeError(404, "resource_not_found")
         row = conn.execute("SELECT user_id,role FROM recruitment.erasure_job_actor(%s,%s,%s)",
                            (actor.subject, actor.org_id, job_id)).fetchone()
-        if row is None:
+        if row is None or (actor.kind == "admin" and row["role"] != "admin"):
             raise IntakeError(404, "resource_not_found")
         return row
 

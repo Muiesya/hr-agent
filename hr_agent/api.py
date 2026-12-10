@@ -65,7 +65,7 @@ def request_error(code, http_status):
     )
 
 
-def create_app(service, tokens, evaluation=None, routing=None, hr_review=None, communications=None, jobs=None, *, erasure=None):
+def create_app(service, tokens, evaluation=None, routing=None, hr_review=None, communications=None, jobs=None, *, erasure=None, admin=None):
     app = FastAPI(title="HR Agent Intake")
     hr_scope = "/api/v1/organizations/{org_id}/jobs/{job_id}"
     public_scope = "/api/v1/public/jobs/{public_job_key}"
@@ -89,6 +89,16 @@ def create_app(service, tokens, evaluation=None, routing=None, hr_review=None, c
 
     def hr_actor(org_id: RESOURCE_ID, identity=Depends(actor)):
         if identity.kind != "hr" or identity.org_id != int(org_id):
+            raise IntakeError(404, "resource_not_found")
+        return identity
+
+    def admin_actor(org_id: RESOURCE_ID, identity=Depends(actor)):
+        if identity.kind != "admin" or identity.org_id != int(org_id):
+            raise IntakeError(404, "resource_not_found")
+        return identity
+
+    def erasure_actor(org_id: RESOURCE_ID, identity=Depends(actor)):
+        if identity.kind not in ("admin", "hr") or identity.org_id != int(org_id):
             raise IntakeError(404, "resource_not_found")
         return identity
 
@@ -177,7 +187,11 @@ def create_app(service, tokens, evaluation=None, routing=None, hr_review=None, c
     if erasure is not None:
         from .hr_api import install_erasure_routes
 
-        install_erasure_routes(app, erasure, hr_actor)
+        install_erasure_routes(app, erasure, erasure_actor)
+    if admin is not None:
+        from .admin_api import install_admin_routes
+
+        install_admin_routes(app, admin, admin_actor)
     if communications is not None:
         from .communication_api import install_communication_routes
 

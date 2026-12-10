@@ -47,7 +47,7 @@ class TokenCodec:
             if claims.pop("aud") != "hr-agent:intake:v1":
                 raise ValueError("invalid audience")
             actor = Actor(**claims)
-            if actor.expires_at <= time.time() or actor.kind not in ("hr", "candidate", "receipt"):
+            if actor.expires_at <= time.time() or actor.kind not in ("hr", "admin", "candidate", "receipt"):
                 raise ValueError("invalid claims")
             if not isinstance(actor.org_id, int) or actor.org_id < 1 or not actor.subject:
                 raise ValueError("invalid claims")

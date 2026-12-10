@@ -58,18 +58,18 @@ class ErasureRequest(Input):
     reason: str = Field(min_length=1, max_length=2000)
 
 
-def install_erasure_routes(app, service, hr_actor):
+def install_erasure_routes(app, service, erasure_actor):
     job = "/api/v1/organizations/{org_id}/jobs/{job_id}"
 
     @app.post(job + "/candidates/{candidate_id}/erasure-requests", status_code=201)
     def create_erasure(org_id: RESOURCE_ID, job_id: RESOURCE_ID, candidate_id: RESOURCE_ID,
-                       body: ErasureRequest, key: IDEMPOTENCY_KEY, response: Response, identity=Depends(hr_actor)):
+                       body: ErasureRequest, key: IDEMPOTENCY_KEY, response: Response, identity=Depends(erasure_actor)):
         result = service.create_request(identity, int(job_id), int(candidate_id), key, body.reason)
         response.headers["Location"] = f"/api/v1/organizations/{org_id}/jobs/{job_id}/erasure-requests/{result['id']}"
         return result
 
     @app.get(job + "/erasure-requests/{request_id}")
-    def get_erasure(job_id: RESOURCE_ID, request_id: RESOURCE_ID, identity=Depends(hr_actor)):
+    def get_erasure(job_id: RESOURCE_ID, request_id: RESOURCE_ID, identity=Depends(erasure_actor)):
         return service.get_request(identity, int(job_id), int(request_id))
 
 

@@ -53,6 +53,7 @@ class JobService:
                 (org_id, user, key),
             ).fetchone()
             if prior:
+                self.intake.authorize(conn, actor, job_id=prior["id"])
                 self.match(prior, digest)
                 return self.read_summary(conn, org_id, prior["id"])
             job_id = conn.execute(
@@ -207,7 +208,7 @@ class JobService:
                    JOIN recruitment.job_hr_grants g ON (j.org_id,j.id)=(g.org_id,g.job_id)
                    LEFT JOIN LATERAL (SELECT title,version FROM recruitment.job_versions WHERE org_id=j.org_id
                      AND job_id=j.id ORDER BY version DESC LIMIT 1) v ON true
-                   WHERE j.org_id=%s AND g.user_id=%s AND j.id<COALESCE(%s,9223372036854775807)
+                   WHERE j.org_id=%s AND g.user_id=%s AND g.revoked_at IS NULL AND j.id<COALESCE(%s,9223372036854775807)
                      AND (%s::text IS NULL OR j.status=%s) ORDER BY j.id DESC LIMIT %s""",
                 (actor.org_id, reviewer, before, status, status, limit + 1),
             ).fetchall()

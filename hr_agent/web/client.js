@@ -19,7 +19,7 @@ const messages = {
 export const byId = (id) => document.getElementById(id);
 export const command = () => crypto.randomUUID();
 
-export function notice(message, error = false) {
+export function notice(message, error = false, tone = "info") {
   const node = byId("status");
   const alert = byId("workflow-error");
   if (alert) {
@@ -27,10 +27,72 @@ export function notice(message, error = false) {
     alert.textContent = error ? message : "";
     node.hidden = error;
     node.textContent = error ? "" : message;
+    if (!error) node.dataset.tone = tone;
+    else delete node.dataset.tone;
     return;
   }
   node.textContent = message;
   node.toggleAttribute("data-error", error);
+  if (!error) node.dataset.tone = tone;
+  else delete node.dataset.tone;
+}
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+export function svgIcon(kind, className = "icon") {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("focusable", "false");
+  svg.setAttribute("class", className);
+  const paths = {
+    success: [
+      { tag: "circle", cx: "8", cy: "8", r: "6.5", fill: "none", stroke: "currentColor", "stroke-width": "1.5" },
+      { tag: "path", d: "M5.2 8.2l1.9 1.9 3.7-4", fill: "none", stroke: "currentColor", "stroke-width": "1.6", "stroke-linecap": "round", "stroke-linejoin": "round" },
+    ],
+    warning: [
+      { tag: "path", d: "M8 2.1L14.3 13a.8.8 0 0 1-.7 1.2H2.4a.8.8 0 0 1-.7-1.2L8 2.1z", fill: "none", stroke: "currentColor", "stroke-width": "1.5", "stroke-linejoin": "round" },
+      { tag: "path", d: "M8 6.1v3.4", fill: "none", stroke: "currentColor", "stroke-width": "1.6", "stroke-linecap": "round" },
+      { tag: "circle", cx: "8", cy: "11.8", r: "0.9", fill: "currentColor" },
+    ],
+    danger: [
+      { tag: "circle", cx: "8", cy: "8", r: "6.5", fill: "none", stroke: "currentColor", "stroke-width": "1.5" },
+      { tag: "path", d: "M5.6 5.6l4.8 4.8M10.4 5.6l-4.8 4.8", fill: "none", stroke: "currentColor", "stroke-width": "1.6", "stroke-linecap": "round" },
+    ],
+    info: [
+      { tag: "circle", cx: "8", cy: "8", r: "6.5", fill: "none", stroke: "currentColor", "stroke-width": "1.5" },
+      { tag: "path", d: "M8 7.2v3.6", fill: "none", stroke: "currentColor", "stroke-width": "1.6", "stroke-linecap": "round" },
+      { tag: "circle", cx: "8", cy: "4.9", r: "0.9", fill: "currentColor" },
+    ],
+    empty: [
+      { tag: "rect", x: "2.5", y: "3.5", width: "11", height: "9", rx: "1.5", fill: "none", stroke: "currentColor", "stroke-width": "1.4" },
+      { tag: "path", d: "M2.5 9.2h3.1l1.1 1.4h2.6l1.1-1.4h3.1", fill: "none", stroke: "currentColor", "stroke-width": "1.4", "stroke-linejoin": "round" },
+    ],
+  };
+  for (const spec of paths[kind] || paths.info) {
+    const el = document.createElementNS(SVG_NS, spec.tag);
+    for (const [attr, value] of Object.entries(spec)) {
+      if (attr !== "tag") el.setAttribute(attr, value);
+    }
+    svg.append(el);
+  }
+  return svg;
+}
+
+export function statusPill(text, tone = "info") {
+  const element = node("span", undefined, "status-pill");
+  element.dataset.tone = tone;
+  element.append(svgIcon(tone, "pill-icon"), node("span", text));
+  return element;
+}
+
+export function skeletonStack(count = 3, large = false) {
+  const stack = node("div", undefined, "skeleton-stack");
+  stack.setAttribute("aria-hidden", "true");
+  for (let i = 0; i < count; i += 1) {
+    stack.append(node("div", undefined, large ? "skeleton-card skeleton-card-lg" : "skeleton-card"));
+  }
+  return stack;
 }
 
 export function node(tag, text, className) {

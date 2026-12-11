@@ -10,21 +10,42 @@
 </head>
 <body>
   <header class="masthead">
-    <div class="brand"><span class="brand-mark" aria-hidden="true"></span> HR Agent</div>
-    <span class="masthead-label">招聘工作台</span>
+    <div class="masthead-left">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" fill="currentColor"></rect>
+            <rect x="9" y="2.5" width="4.5" height="4.5" rx="1" fill="currentColor" opacity="0.72"></rect>
+            <rect x="2.5" y="9" width="4.5" height="4.5" rx="1" fill="currentColor" opacity="0.72"></rect>
+            <rect x="9" y="9" width="4.5" height="4.5" rx="1" fill="currentColor"></rect>
+          </svg>
+        </span>
+        HR Agent
+      </div>
+      <span class="masthead-label">招聘工作台</span>
+    </div>
   </header>
   <div class="workspace">
     <aside class="sidebar">
-      <details id="connection" open>
+      <details id="connection" class="sidebar-connection" open>
         <summary>连接工作台</summary>
         <form id="connect-form">
-          <label>组织 ID <input name="organization" inputmode="numeric" pattern="[1-9][0-9]*" required></label>
-          <label>HR 访问凭证 <input name="token" type="password" autocomplete="off" required></label>
+          <div class="field-group">
+            <label for="connect-org">组织 ID</label>
+            <input id="connect-org" name="organization" inputmode="numeric" pattern="[1-9][0-9]*" required>
+          </div>
+          <div class="field-group">
+            <label for="connect-token">HR 访问凭证</label>
+            <input id="connect-token" name="token" type="password" autocomplete="off" required>
+          </div>
           <button type="submit">连接</button>
         </form>
       </details>
       <nav aria-label="岗位" class="job-nav">
-        <div class="section-title"><h2>岗位</h2><button id="new-job" class="outline" disabled>新建</button></div>
+        <div class="section-title">
+          <h2>岗位</h2>
+          <button id="new-job" type="button" class="outline btn-sm" disabled>新建</button>
+        </div>
         <div id="jobs" class="job-list"></div>
       </nav>
     </aside>
@@ -37,188 +58,403 @@
       </section>
       <section id="job-workspace" hidden>
         <div class="job-heading">
-          <div><p id="job-status" class="meta"></p><h1 id="job-title"></h1></div>
+          <div>
+            <p id="job-status" class="meta"></p>
+            <h1 id="job-title"></h1>
+          </div>
           <div class="actions">
-            <button id="publish-job" hidden>发布草稿</button>
-            <details class="action-menu"><summary>岗位更多操作</summary>
-              <button id="edit-job" class="outline">新增草稿</button><p>更新岗位描述和评估规则。</p>
-              <button id="invite" class="outline" hidden>生成投递链接</button><p id="invite-help">为候选人创建投递入口。</p>
+            <button id="publish-job" type="button" hidden>发布草稿</button>
+            <details class="action-menu">
+              <summary>岗位更多操作</summary>
+              <div class="action-menu-panel">
+                <div class="action-menu-item">
+                  <button id="edit-job" type="button" class="outline">新增草稿</button>
+                  <p>更新岗位描述和评估规则。</p>
+                </div>
+                <div class="action-menu-item" id="invite-action">
+                  <button id="invite" type="button" class="outline" hidden>生成投递链接</button>
+                  <p id="invite-help">为候选人创建投递入口。</p>
+                </div>
+              </div>
             </details>
           </div>
         </div>
-        <label id="invite-row" hidden>候选人投递链接 <input id="invite-url" readonly></label>
-        <div class="queue-layout">
-        <section class="surface">
-          <div class="section-title"><h2>候选人</h2><button id="reload" class="outline">刷新</button></div>
-          <form id="upload-form" class="inline-form">
-            <label>批量上传简历 <input name="resumes" type="file" accept=".pdf,.docx" multiple required></label>
-            <button type="submit" class="outline">上传</button>
-          </form>
-          <div class="filter-bar" role="group" aria-label="队列筛选">
-            <p>分流</p><div id="route-filter" class="filter-options" role="group" aria-label="分流筛选"></div>
-            <p>状态</p><div id="status-filter" class="filter-options" role="group" aria-label="状态筛选"></div>
-          </div>
-          <div id="candidate-list" class="candidate-list"></div>
-          <button id="more-candidates" class="outline" hidden>加载更多候选人</button>
-          <div class="actions"><button id="recommend" class="outline">生成推荐</button></div>
-          <div id="recommendations" aria-live="polite"></div>
-          <details class="workbench-detail" id="merge-panel">
-            <summary>候选人合并复核</summary>
-            <form id="merge-form" class="panel-form">
-              <div class="field-grid">
-                <label>源候选人 ID <input name="sourceId" inputmode="numeric" pattern="[1-9][0-9]{0,17}" required></label>
-                <label>目标候选人 ID <input name="targetId" inputmode="numeric" pattern="[1-9][0-9]{0,17}" required></label>
-              </div>
-              <label>合并结论 <select name="decision"><option value="merged">合并</option><option value="rejected">拒绝合并</option></select></label>
-              <label>合并复核理由 <textarea name="reason" rows="2" maxlength="2000" required></textarea></label>
-              <button type="submit" class="outline">提交合并复核</button>
-            </form>
-          </details>
-        </section>
-        <aside id="candidate-panel" class="surface" aria-label="候选人详情" hidden>
-          <div class="section-title"><div><p id="candidate-route" class="meta"></p><h2 id="candidate-name"></h2><p id="candidate-id" class="secondary"></p></div>
-            <div class="actions">
-              <button id="save-decision" type="submit" form="decision-form" hidden>保存决定</button>
-              <details id="candidate-actions" class="action-menu"><summary>更多候选人操作</summary>
-                <div id="evaluate-action"><button id="evaluate" class="outline">发起评估</button><p>用当前岗位规则重新评估。</p></div>
-                <a href="#routing-panel" data-open-panel>查看分流操作</a><p>查看历史或覆盖当前分流。</p>
-                <a href="#verification-panel" data-open-panel>打开人工验证</a><p>录入证据或结束待验证问题。</p>
-                <a href="#merge-panel" data-open-panel>打开合并复核</a><p>处理可能重复的候选人。</p>
-              </details>
-            </div>
-          </div>
-          <label id="evaluation-history" hidden>评估记录 <select id="evaluation-select"></select></label>
-          <div id="evaluation" class="evidence-grid"></div>
-          <div class="decision-grid">
-            <form id="review-form" aria-labelledby="review-title">
-              <h3 id="review-title">评估复核</h3>
-              <label>复核结果 <select name="outcome"><option value="confirm">确认</option><option value="revise">修订</option><option value="reject">驳回</option></select></label>
-              <fieldset id="revision-inputs" hidden>
-                <legend>修改评分</legend>
-                <label>评分维度 <select name="scoreId"></select></label>
-                <label>证据 <select name="evidenceId"></select></label>
-                <label>新分数 <input type="number" name="score" min="0" max="100" step="0.1"></label>
-              </fieldset>
-              <label>理由 <textarea name="reason" rows="2" required></textarea></label>
-              <button type="submit" class="outline">保存复核</button>
-            </form>
-            <form id="decision-form" aria-labelledby="decision-title">
-              <h3 id="decision-title">招聘决定</h3>
-              <label>选择复核记录 <select name="reviewId" required></select></label>
-              <label>下一步 <select name="decision"><option value="advance">推进</option><option value="hold">暂缓</option><option value="close">结束</option></select></label>
-              <label>理由 <textarea name="reason" rows="2" required></textarea></label>
-            </form>
-          </div>
-          <details class="workbench-detail" id="routing-panel">
-            <summary>分流历史与覆盖</summary>
-            <ol id="routing-history" class="event-list"></ol>
-            <button id="more-routes" class="outline" hidden>加载更早的分流</button>
-            <form id="routing-form" class="panel-form">
-              <label>更新分流 <select name="route"><option value="hr_review">HR 审核</option><option value="needs_info">待补充信息</option><option value="manual_review">人工复核</option></select></label>
-              <label>分流理由 <textarea name="reason" rows="2" maxlength="2000" required></textarea></label>
-              <button type="submit" class="outline">覆盖当前分流</button>
-            </form>
-          </details>
-          <details class="workbench-detail" id="verification-panel">
-            <summary>人工验证与待验证问题</summary>
-            <ol id="verification-list" class="event-list"></ol>
-            <button id="more-questions" class="outline" hidden>加载更多验证问题</button>
-            <form id="manual-evidence-form" class="panel-form">
-              <label>验证来源 <select name="source"><option value="manual_verification">人工验证</option><option value="phone_screen">电话核实</option><option value="reference_check">背景核实</option></select></label>
-              <label>人工证据原文 <textarea name="excerpt" rows="3" maxlength="8000" required></textarea></label>
-              <label>验证说明 <textarea name="note" rows="2" maxlength="2000" required></textarea></label>
-              <button type="submit" class="outline">录入人工证据</button>
-            </form>
-          </details>
-          <section class="mail-area">
-            <div class="section-title"><h3>候选人邮件</h3></div>
-            <form id="thread-form" class="inline-form">
-              <label>授权发件账号 <select name="account" required></select></label>
-              <button type="submit" class="outline">打开会话</button>
-              <fieldset class="topics"><legend>标准追问主题（选填）</legend>
-                <label class="checkbox"><input type="checkbox" name="topics" value="interest">意向</label>
-                <label class="checkbox"><input type="checkbox" name="topics" value="salary_expectation">薪资期望</label>
-                <label class="checkbox"><input type="checkbox" name="topics" value="start_date">到岗时间</label>
-              </fieldset>
-            </form>
-            <div id="threads"></div>
-          </section>
-          <div id="withdraw-zone" class="danger-zone"><button id="withdraw" class="outline danger">代录撤回</button></div>
-        </aside>
+        <div id="invite-row" class="field-group invite-banner" hidden>
+          <label for="invite-url">候选人投递链接</label>
+          <input id="invite-url" readonly>
         </div>
-        <div id="close-job-zone" class="danger-zone"><button id="close-job" class="outline danger">关闭岗位</button></div>
-        <details id="audit-panel" class="surface workbench-detail">
+        <div class="queue-layout">
+          <section class="surface">
+            <div class="section-title">
+              <h2>候选人</h2>
+              <button id="reload" type="button" class="outline btn-sm">刷新</button>
+            </div>
+            <form id="upload-form" class="inline-form">
+              <div class="field-group">
+                <label for="upload-resumes">批量上传简历</label>
+                <input id="upload-resumes" name="resumes" type="file" accept=".pdf,.docx" multiple required>
+              </div>
+              <button type="submit" class="outline">上传</button>
+            </form>
+            <div class="filter-bar" role="group" aria-label="队列筛选">
+              <div class="filter-group-row">
+                <p>分流</p>
+                <div id="route-filter" class="filter-options" role="group" aria-label="分流筛选"></div>
+              </div>
+              <div class="filter-group-row">
+                <p>状态</p>
+                <div id="status-filter" class="filter-options" role="group" aria-label="状态筛选"></div>
+              </div>
+            </div>
+            <div id="candidate-list" class="candidate-list"></div>
+            <button id="more-candidates" type="button" class="outline" hidden>加载更多候选人</button>
+            <div class="actions">
+              <button id="recommend" type="button" class="outline">生成推荐</button>
+            </div>
+            <div id="recommendations" aria-live="polite"></div>
+            <details class="workbench-detail" id="merge-panel">
+              <summary>候选人合并复核</summary>
+              <form id="merge-form" class="panel-form">
+                <div class="field-grid">
+                  <div class="field-group">
+                    <label for="merge-source">源候选人 ID</label>
+                    <input id="merge-source" name="sourceId" inputmode="numeric" pattern="[1-9][0-9]{0,17}" required>
+                  </div>
+                  <div class="field-group">
+                    <label for="merge-target">目标候选人 ID</label>
+                    <input id="merge-target" name="targetId" inputmode="numeric" pattern="[1-9][0-9]{0,17}" required>
+                  </div>
+                </div>
+                <div class="field-group">
+                  <label for="merge-decision">合并结论</label>
+                  <select id="merge-decision" name="decision">
+                    <option value="merged">合并</option>
+                    <option value="rejected">拒绝合并</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label for="merge-reason">合并复核理由</label>
+                  <textarea id="merge-reason" name="reason" rows="2" maxlength="2000" required></textarea>
+                </div>
+                <button type="submit" class="outline">提交合并复核</button>
+              </form>
+            </details>
+          </section>
+          <aside id="candidate-panel" class="surface" aria-label="候选人详情" hidden>
+            <div class="section-title">
+              <div>
+                <p id="candidate-route" class="meta"></p>
+                <h2 id="candidate-name"></h2>
+                <p id="candidate-id" class="secondary"></p>
+              </div>
+              <div class="actions">
+                <button id="save-decision" type="submit" form="decision-form" hidden>保存决定</button>
+                <details id="candidate-actions" class="action-menu">
+                  <summary>更多候选人操作</summary>
+                  <div class="action-menu-panel">
+                    <div id="evaluate-action" class="action-menu-item">
+                      <button id="evaluate" type="button" class="outline">发起评估</button>
+                      <p>用当前岗位规则重新评估。</p>
+                    </div>
+                    <div class="action-menu-item">
+                      <a href="#routing-panel" data-open-panel>查看分流操作</a>
+                      <p>查看历史或覆盖当前分流。</p>
+                    </div>
+                    <div class="action-menu-item">
+                      <a href="#verification-panel" data-open-panel>打开人工验证</a>
+                      <p>录入证据或结束待验证问题。</p>
+                    </div>
+                    <div class="action-menu-item">
+                      <a href="#merge-panel" data-open-panel>打开合并复核</a>
+                      <p>处理可能重复的候选人。</p>
+                    </div>
+                  </div>
+                </details>
+              </div>
+            </div>
+            <div id="evaluation-history" class="field-group evaluation-select-row" hidden>
+              <label for="evaluation-select">评估记录</label>
+              <select id="evaluation-select"></select>
+            </div>
+            <div id="evaluation" class="evidence-grid"></div>
+            <div class="decision-grid">
+              <form id="review-form" aria-labelledby="review-title">
+                <h3 id="review-title">评估复核</h3>
+                <div class="field-group">
+                  <label for="review-outcome">复核结果</label>
+                  <select id="review-outcome" name="outcome">
+                    <option value="confirm">确认</option>
+                    <option value="revise">修订</option>
+                    <option value="reject">驳回</option>
+                  </select>
+                </div>
+                <fieldset id="revision-inputs" hidden>
+                  <legend>修改评分</legend>
+                  <div class="field-group">
+                    <label for="review-score-id">评分维度</label>
+                    <select id="review-score-id" name="scoreId"></select>
+                  </div>
+                  <div class="field-group">
+                    <label for="review-evidence-id">证据</label>
+                    <select id="review-evidence-id" name="evidenceId"></select>
+                  </div>
+                  <div class="field-group">
+                    <label for="review-score">新分数</label>
+                    <input id="review-score" type="number" name="score" min="0" max="100" step="0.1">
+                  </div>
+                </fieldset>
+                <div class="field-group">
+                  <label for="review-reason">理由</label>
+                  <textarea id="review-reason" name="reason" rows="2" required></textarea>
+                </div>
+                <button type="submit" class="outline">保存复核</button>
+              </form>
+              <form id="decision-form" aria-labelledby="decision-title">
+                <h3 id="decision-title">招聘决定</h3>
+                <div class="field-group">
+                  <label for="decision-review-id">选择复核记录</label>
+                  <select id="decision-review-id" name="reviewId" required></select>
+                </div>
+                <div class="field-group">
+                  <label for="decision-next">下一步</label>
+                  <select id="decision-next" name="decision">
+                    <option value="advance">推进</option>
+                    <option value="hold">暂缓</option>
+                    <option value="close">结束</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label for="decision-reason">理由</label>
+                  <textarea id="decision-reason" name="reason" rows="2" required></textarea>
+                </div>
+              </form>
+            </div>
+            <details class="workbench-detail" id="routing-panel">
+              <summary>分流历史与覆盖</summary>
+              <ol id="routing-history" class="event-list"></ol>
+              <button id="more-routes" type="button" class="outline btn-sm" hidden>加载更早的分流</button>
+              <form id="routing-form" class="panel-form">
+                <div class="field-group">
+                  <label for="routing-route">更新分流</label>
+                  <select id="routing-route" name="route">
+                    <option value="hr_review">HR 审核</option>
+                    <option value="needs_info">待补充信息</option>
+                    <option value="manual_review">人工复核</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label for="routing-reason">分流理由</label>
+                  <textarea id="routing-reason" name="reason" rows="2" maxlength="2000" required></textarea>
+                </div>
+                <button type="submit" class="outline">覆盖当前分流</button>
+              </form>
+            </details>
+            <details class="workbench-detail" id="verification-panel">
+              <summary>人工验证与待验证问题</summary>
+              <ol id="verification-list" class="event-list"></ol>
+              <button id="more-questions" type="button" class="outline btn-sm" hidden>加载更多验证问题</button>
+              <form id="manual-evidence-form" class="panel-form">
+                <div class="field-group">
+                  <label for="evidence-source">验证来源</label>
+                  <select id="evidence-source" name="source">
+                    <option value="manual_verification">人工验证</option>
+                    <option value="phone_screen">电话核实</option>
+                    <option value="reference_check">背景核实</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label for="evidence-excerpt">人工证据原文</label>
+                  <textarea id="evidence-excerpt" name="excerpt" rows="3" maxlength="8000" required></textarea>
+                </div>
+                <div class="field-group">
+                  <label for="evidence-note">验证说明</label>
+                  <textarea id="evidence-note" name="note" rows="2" maxlength="2000" required></textarea>
+                </div>
+                <button type="submit" class="outline">录入人工证据</button>
+              </form>
+            </details>
+            <section class="mail-area">
+              <div class="section-title"><h3>候选人邮件</h3></div>
+              <form id="thread-form" class="inline-form">
+                <div class="field-group">
+                  <label for="thread-account">授权发件账号</label>
+                  <select id="thread-account" name="account" required></select>
+                </div>
+                <button type="submit" class="outline">打开会话</button>
+                <fieldset class="topics">
+                  <legend>标准追问主题（选填）</legend>
+                  <label class="checkbox" for="topic-interest">
+                    <input id="topic-interest" type="checkbox" name="topics" value="interest">意向
+                  </label>
+                  <label class="checkbox" for="topic-salary">
+                    <input id="topic-salary" type="checkbox" name="topics" value="salary_expectation">薪资期望
+                  </label>
+                  <label class="checkbox" for="topic-start">
+                    <input id="topic-start" type="checkbox" name="topics" value="start_date">到岗时间
+                  </label>
+                </fieldset>
+              </form>
+              <div id="threads"></div>
+            </section>
+            <div id="withdraw-zone" class="danger-zone">
+              <p class="danger-zone-copy">危险操作：代录撤回后将停止该候选人的未派发邮件与待处理评估。</p>
+              <button id="withdraw" type="button" class="outline danger">代录撤回</button>
+            </div>
+          </aside>
+        </div>
+        <div id="close-job-zone" class="danger-zone">
+          <p class="danger-zone-copy">危险操作：关闭岗位后将立即停止接收新的候选人投递。</p>
+          <button id="close-job" type="button" class="outline danger">关闭岗位</button>
+        </div>
+        <details id="audit-panel" class="surface workbench-detail audit-panel">
           <summary>操作审计记录</summary>
           <table class="audit-table">
-            <thead><tr><th scope="col">时间</th><th scope="col">操作者</th><th scope="col">动作</th><th scope="col">理由</th></tr></thead>
+            <thead>
+              <tr>
+                <th scope="col">时间</th>
+                <th scope="col">操作者</th>
+                <th scope="col">动作</th>
+                <th scope="col">理由</th>
+              </tr>
+            </thead>
             <tbody id="audit-list"></tbody>
           </table>
-          <button id="more-audit" class="outline" hidden>加载更早的审计</button>
+          <button id="more-audit" type="button" class="outline btn-sm" hidden>加载更早的审计</button>
         </details>
       </section>
     </main>
   </div>
+  <div id="drawer-backdrop" class="drawer-backdrop" hidden></div>
   <aside id="evidence-drawer" class="evidence-drawer" aria-labelledby="evidence-title" hidden>
-    <div class="section-title"><h2 id="evidence-title">证据原文</h2><button id="close-evidence" class="outline">关闭证据</button></div>
+    <div class="drawer-header">
+      <h2 id="evidence-title">证据原文</h2>
+      <button id="close-evidence" type="button" class="outline btn-sm">关闭证据</button>
+    </div>
     <div id="evidence-content"></div>
   </aside>
   <dialog id="job-dialog" aria-labelledby="dialog-title">
     <form id="job-form">
-      <div class="section-title"><h2 id="dialog-title">新建岗位</h2><button id="close-dialog" type="button" class="outline">关闭</button></div>
-      <fieldset><legend>基本信息</legend>
-      <label>岗位名称 <input name="title" maxlength="160" required></label>
-      <label>岗位描述 <textarea name="jd" rows="5" maxlength="16000" required></textarea></label>
-      <label>招聘人数 <input name="openings" type="number" value="1" min="1" max="1000" required></label>
-      </fieldset>
-      <fieldset><legend>薪资范围（选填）</legend><div class="field-grid">
-        <label>最低薪资 <input name="salaryMin" type="number" min="0" max="1000000000" step="any"></label>
-        <label>最高薪资 <input name="salaryMax" type="number" min="0" max="1000000000" step="any"></label>
-      </div></fieldset>
-      <fieldset><legend>硬性条件（选填）</legend><div id="hard-rules" class="editor-list"></div>
-        <button id="add-hard-rule" type="button" class="outline">添加硬性条件</button>
-      </fieldset>
-      <fieldset><legend>软性条件与评分维度</legend>
-      <div class="field-grid">
-        <label>软性条件（每行一项） <textarea name="preferred" rows="2"></textarea></label>
-        <label>加分条件（每行一项） <textarea name="bonus" rows="2"></textarea></label>
+      <div class="section-title">
+        <h2 id="dialog-title">新建岗位</h2>
+        <button id="close-dialog" type="button" class="outline btn-sm">关闭</button>
       </div>
-      <div id="job-dimensions" class="editor-list"></div>
-        <button id="add-dimension" type="button" class="outline">添加评分维度</button>
-        <output id="weight-total" aria-live="polite"></output>
+      <fieldset>
+        <legend>基本信息</legend>
+        <div class="field-group">
+          <label for="job-form-title">岗位名称</label>
+          <input id="job-form-title" name="title" maxlength="160" required>
+        </div>
+        <div class="field-group">
+          <label for="job-form-jd">岗位描述</label>
+          <textarea id="job-form-jd" name="jd" rows="5" maxlength="16000" required></textarea>
+        </div>
+        <div class="field-group">
+          <label for="job-form-openings">招聘人数</label>
+          <input id="job-form-openings" name="openings" type="number" value="1" min="1" max="1000" required>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>薪资范围（选填）</legend>
+        <div class="field-grid">
+          <div class="field-group">
+            <label for="job-form-salary-min">最低薪资</label>
+            <input id="job-form-salary-min" name="salaryMin" type="number" min="0" max="1000000000" step="any">
+          </div>
+          <div class="field-group">
+            <label for="job-form-salary-max">最高薪资</label>
+            <input id="job-form-salary-max" name="salaryMax" type="number" min="0" max="1000000000" step="any">
+          </div>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>硬性条件（选填）</legend>
+        <div id="hard-rules" class="editor-list"></div>
+        <button id="add-hard-rule" type="button" class="outline btn-sm">添加硬性条件</button>
+      </fieldset>
+      <fieldset>
+        <legend>软性条件与评分维度</legend>
+        <div class="field-grid">
+          <div class="field-group">
+            <label for="job-form-preferred">软性条件（每行一项）</label>
+            <textarea id="job-form-preferred" name="preferred" rows="2"></textarea>
+          </div>
+          <div class="field-group">
+            <label for="job-form-bonus">加分条件（每行一项）</label>
+            <textarea id="job-form-bonus" name="bonus" rows="2"></textarea>
+          </div>
+        </div>
+        <div id="job-dimensions" class="editor-list"></div>
+        <button id="add-dimension" type="button" class="outline btn-sm">添加评分维度</button>
+        <output id="weight-total" class="weight-summary" aria-live="polite"></output>
         <p id="weight-error" class="notice" role="alert" data-error hidden>评分维度权重合计须为 100%。</p>
       </fieldset>
       <p id="job-error" class="notice" role="alert" data-error hidden></p>
-      <button id="save-job" type="submit">保存草稿</button>
+      <div class="dialog-footer">
+        <button id="save-job" type="submit">保存草稿</button>
+      </div>
     </form>
   </dialog>
   <dialog id="reason-dialog" aria-labelledby="reason-title">
     <form id="reason-form">
       <h2 id="reason-title"></h2>
-      <p id="reason-impact" class="secondary" hidden></p>
-      <label>操作理由 <textarea name="reason" rows="3" maxlength="2000" required></textarea></label>
+      <p id="reason-impact" class="reason-impact-box" hidden></p>
+      <div class="field-group">
+        <label for="reason-input">操作理由</label>
+        <textarea id="reason-input" name="reason" rows="3" maxlength="2000" required></textarea>
+      </div>
       <p id="reason-error" class="notice" role="alert" data-error hidden></p>
-      <div class="actions"><button type="button" id="cancel-reason" class="outline">返回</button><button type="submit">确认操作</button></div>
+      <div class="dialog-footer">
+        <button type="button" id="cancel-reason" class="outline">返回</button>
+        <button type="submit" id="confirm-reason">确认操作</button>
+      </div>
     </form>
   </dialog>
   <template id="hard-rule-template">
-    <fieldset class="editor-row" data-hard-rule><legend>硬性条件</legend>
-      <label>硬性技能描述 <input data-field="description" maxlength="2000"></label>
-      <div class="field-grid">
-        <label>正面匹配词（每行一项，留空沿用描述） <textarea data-field="accept" rows="2"></textarea></label>
-        <label>反面排除词（每行一项） <textarea data-field="reject" rows="2"></textarea></label>
+    <fieldset class="editor-row" data-hard-rule>
+      <legend>硬性条件</legend>
+      <div class="field-group">
+        <label data-label-for="description">硬性技能描述</label>
+        <input data-field="description" maxlength="2000">
       </div>
-      <label>匹配方式 <select data-field="matchMode"><option value="exact">整段匹配</option><option value="token">词项匹配</option><option value="context">上下文匹配</option></select></label>
-      <button type="button" data-remove class="outline">移除硬性条件</button>
+      <div class="field-grid">
+        <div class="field-group">
+          <label data-label-for="accept">正面匹配词（每行一项，留空沿用描述）</label>
+          <textarea data-field="accept" rows="2"></textarea>
+        </div>
+        <div class="field-group">
+          <label data-label-for="reject">反面排除词（每行一项）</label>
+          <textarea data-field="reject" rows="2"></textarea>
+        </div>
+      </div>
+      <div class="field-group">
+        <label data-label-for="matchMode">匹配方式</label>
+        <select data-field="matchMode">
+          <option value="exact">整段匹配</option>
+          <option value="token">词项匹配</option>
+          <option value="context">上下文匹配</option>
+        </select>
+      </div>
+      <button type="button" data-remove class="outline btn-sm">移除硬性条件</button>
     </fieldset>
   </template>
   <template id="dimension-template">
-    <fieldset class="editor-row" data-dimension><legend>评分维度</legend>
+    <fieldset class="editor-row" data-dimension>
+      <legend>评分维度</legend>
       <div class="field-grid">
-        <label>维度名称 <input data-field="name" maxlength="150" required></label>
-        <label>维度权重（0 到 1） <input data-field="weight" type="number" min="0" max="1" step="any" required></label>
+        <div class="field-group">
+          <label data-label-for="name">维度名称</label>
+          <input data-field="name" maxlength="150" required>
+        </div>
+        <div class="field-group">
+          <label data-label-for="weight">维度权重（0 到 1）</label>
+          <input data-field="weight" type="number" min="0" max="1" step="any" required>
+        </div>
       </div>
-      <label>评分依据 <textarea data-field="rubric" rows="2" maxlength="2000" required></textarea></label>
-      <button type="button" data-remove class="outline">移除评分维度</button>
+      <div class="field-group">
+        <label data-label-for="rubric">评分依据</label>
+        <textarea data-field="rubric" rows="2" maxlength="2000" required></textarea>
+      </div>
+      <button type="button" data-remove class="outline btn-sm">移除评分维度</button>
     </fieldset>
   </template>
 </body>

@@ -98,6 +98,67 @@ def monitor_browser(page, problems):
             if event.type == "error" and "Content Security Policy" in event.text else None)
 
 
+def assert_no_horizontal_overflow(page):
+    metrics = page.evaluate("""() => ({
+        docScroll: document.documentElement.scrollWidth,
+        bodyScroll: document.body.scrollWidth,
+        clientWidth: document.documentElement.clientWidth,
+        innerWidth: window.innerWidth,
+    })""")
+    assert metrics["docScroll"] <= metrics["clientWidth"], metrics
+    assert metrics["bodyScroll"] <= metrics["clientWidth"], metrics
+    assert metrics["docScroll"] <= metrics["innerWidth"], metrics
+
+
+def assert_triple_encoded_pills(page):
+    bad = page.evaluate("""() => {
+        const invalid = [];
+        for (const pill of document.querySelectorAll('.status-pill')) {
+            if (pill.offsetParent === null) continue;
+            const tone = pill.dataset.tone;
+            const icon = pill.querySelector('svg.pill-icon[aria-hidden="true"]');
+            const text = pill.textContent.trim();
+            if (!['info', 'success', 'warning', 'danger'].includes(tone) || !icon || !text) {
+                invalid.push({ tone, hasIcon: Boolean(icon), text });
+            }
+        }
+        return invalid;
+    }""")
+    assert not bad, bad
+
+
+def assert_design_tokens_and_a11y_landmarks(page):
+    check = page.evaluate("""() => {
+        const root = getComputedStyle(document.documentElement);
+        const tokens = ['--bg-canvas', '--bg-surface', '--success-bg', '--warning-bg', '--danger-bg', '--info-bg', '--space-4'];
+        const missingTokens = tokens.filter((t) => !root.getPropertyValue(t).trim());
+        const status = document.getElementById('status');
+        const alert = document.getElementById('workflow-error');
+        return {
+            missingTokens,
+            statusRole: status?.getAttribute('role'),
+            statusLive: status?.getAttribute('aria-live'),
+            alertRole: alert?.getAttribute('role'),
+        };
+    }""")
+    assert not check["missingTokens"], check
+    assert check["statusRole"] == "status" and check["statusLive"] == "polite", check
+    assert check["alertRole"] == "alert", check
+
+
+def assert_explicit_label_associations(page):
+    missing = page.evaluate("""() => {
+        const bad = [];
+        for (const label of document.querySelectorAll('label')) {
+            if (label.offsetParent === null) continue;
+            const target = label.htmlFor && document.getElementById(label.htmlFor);
+            if (!target) bad.push(label.textContent.trim());
+        }
+        return bad;
+    }""")
+    assert not missing, missing
+
+
 class ApplicationForm:
     def __init__(self, page):
         self.page = page
@@ -146,11 +207,17 @@ def test_browser_job_publication_and_mobile_application(prepared_app, tmp_path):
             intake.process_batch(org, int(batch))
             mobile.get_by_role("button", name="查询状态").click()
             expect(mobile.get_by_text("申请已接收。")).to_be_visible()
+            assert_triple_encoded_pills(mobile)
+            assert_no_horizontal_overflow(mobile)
             desktop.get_by_role("button", name="刷新").click()
             expect(desktop.get_by_role("button", name=re.compile("Browser Casey"))).to_be_visible()
+            assert_triple_encoded_pills(desktop)
+            assert_explicit_label_associations(desktop)
+            assert_design_tokens_and_a11y_landmarks(desktop)
+            assert_design_tokens_and_a11y_landmarks(mobile)
             desktop.screenshot(path=tmp_path / "workbench.png")
             mobile.screenshot(path=tmp_path / "candidate-form.png")
-            assert desktop.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            assert_no_horizontal_overflow(desktop)
             assert not problems, problems
         finally:
             browser.close()
@@ -253,13 +320,16 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path):
             evidence.click()
             drawer = desktop.get_by_role("complementary", name="证据原文")
             expect(drawer.get_by_role("blockquote")).to_have_text("Python")
+            expect(drawer.locator("blockquote mark.evidence-hit")).to_have_text("Python")
             expect(drawer.get_by_text("来源 · resume")).to_be_visible()
             expect(drawer.get_by_text("可信度 · source_text")).to_be_visible()
             expect(drawer.get_by_text(re.compile(r"^定位 · "))).to_be_visible()
             expect(desktop.get_by_text(re.compile(r"^评估器版本 · "))).to_be_visible()
             expect(desktop.get_by_text("2/2 维度有据")).to_be_visible()
+            assert_triple_encoded_pills(desktop)
             desktop.keyboard.press("Escape")
             expect(drawer).to_be_hidden()
+            expect(desktop.locator("#drawer-backdrop")).to_be_hidden()
             expect(evidence).to_be_focused()
             expect(desktop.get_by_role("heading", name="交付质量")).to_be_visible()
             desktop.get_by_text("分流历史与覆盖", exact=True).click()
@@ -333,6 +403,8 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path):
             expect(desktop.get_by_role("status")).to_have_text("岗位已关闭。")
             desktop.get_by_text("操作审计记录", exact=True).click()
             expect(desktop.get_by_role("columnheader", name="操作者")).to_be_visible()
+            expect(desktop.locator("#audit-panel")).to_have_attribute("aria-busy", "false")
+            assert desktop.evaluate("getComputedStyle(document.querySelector('.audit-table')).fontVariantNumeric").find("tabular-nums") != -1
             expect(desktop.get_by_text("岗位已招满", exact=True)).to_be_visible()
             expect(desktop.get_by_text(re.compile(r"· job #\d+$")).first).to_be_visible()
             expect(desktop.get_by_text(literal, exact=True)).to_be_visible()
@@ -348,11 +420,51 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path):
             mobile_hr.route(f"**/evaluations/{run_id}", evaluation_diagnostics, times=1)
             mobile_hr.get_by_role("button", name="刷新", exact=True).click()
             expect(mobile_hr.get_by_text("评估错误 · fixture_evaluation_error")).to_be_visible()
-            assert mobile_hr.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+            assert_no_horizontal_overflow(mobile_hr)
+            assert_no_horizontal_overflow(desktop)
+            assert_triple_encoded_pills(mobile_hr)
+            assert_explicit_label_associations(desktop)
             assert desktop.locator('img[src="/not-an-asset"]').count() == 0
-            assert desktop.evaluate("document.documentElement.scrollWidth <= innerWidth")
             desktop.screenshot(path=tmp_path / "workbench-audit.png")
             mobile_hr.screenshot(path=tmp_path / "workbench-mobile.png")
+            assert not problems, problems
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(os.environ.get("HR_AGENT_RUN_BROWSER") != "1", reason="set HR_AGENT_RUN_BROWSER=1")
+def test_browser_apply_inline_validation_and_a11y(prepared_app):
+    from playwright.sync_api import expect, sync_playwright
+
+    app, _, org, token = prepared_app
+    with serve(app) as url, sync_playwright() as playwright:
+        executable = os.getenv("HR_AGENT_BROWSER_EXECUTABLE")
+        browser = playwright.chromium.launch(executable_path=executable, headless=True)
+        desktop_ctx = browser.new_context(viewport={"width": 1280, "height": 900})
+        mobile_ctx = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+        problems = []
+        try:
+            desktop = desktop_ctx.new_page()
+            monitor_browser(desktop, problems)
+            workbench = Workbench(desktop, url)
+            workbench.connect(org, token)
+            invitation = workbench.create_invite("移动端校验测试岗位")
+            assert_no_horizontal_overflow(desktop)
+            assert_explicit_label_associations(desktop)
+
+            mobile = mobile_ctx.new_page()
+            monitor_browser(mobile, problems)
+            mobile.goto(invitation)
+            expect(mobile.get_by_role("heading", name="移动端校验测试岗位")).to_be_visible()
+            assert_explicit_label_associations(mobile)
+            mobile.get_by_role("button", name="提交申请").click()
+            expect(mobile.locator("#email-error")).to_have_text("请填写联系邮箱。")
+            expect(mobile.locator("#resume-error")).to_have_text("请选择 PDF 或 DOCX 格式的简历文件。")
+            expect(mobile.locator("#confirm-error")).to_have_text("请先勾选同意资料处理说明后再提交。")
+            expect(mobile.get_by_label("联系邮箱")).to_have_attribute("aria-invalid", "true")
+            assert_no_horizontal_overflow(mobile)
+            mobile.get_by_label("联系邮箱").fill("valid-candidate@example.invalid")
+            expect(mobile.locator("#email-error")).to_be_hidden()
             assert not problems, problems
         finally:
             browser.close()

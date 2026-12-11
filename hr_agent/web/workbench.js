@@ -1,4 +1,4 @@
-import { api, byId, command, node, notice, onSubmit, uploadFiles } from "./client.js";
+import { api, byId, command, node, notice, onSubmit, skeletonStack, statusPill, svgIcon, uploadFiles } from "./client.js";
 
 const routeNames = { hr_review: "HR 审核", needs_info: "待补充信息", manual_review: "人工复核" };
 const statuses = {
@@ -66,6 +66,7 @@ let reasonHandler;
 let editor;
 let evidenceTrigger;
 let evidenceRequest = 0;
+let fieldUid = 0;
 
 const jobPath = (work) => work.session.root + "/jobs/" + work.id;
 const applicationPath = (state) => state.work.session.root + "/applications/" + state.item.id;
@@ -74,11 +75,17 @@ const lines = (value) => value.split("\n").map((part) => part.trim()).filter(Boo
 const readableReason = (reason) => Object.hasOwn(reasonNames, reason) ? reasonNames[reason] : reason;
 const timeFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" });
 const dateLabel = (value) => value ? timeFormat.format(new Date(value)) : "—";
+const pill = (text, tone = "info") => statusPill(text, tone);
 
-function pill(text, tone = "info") {
-  const element = node("span", text, "status-pill");
-  element.dataset.tone = tone;
-  return element;
+function emptyCard(headline, subcopy = "", cta = null) {
+  const box = node("div", undefined, "queue-empty");
+  const iconWrap = node("span", undefined, "empty-icon-wrap");
+  iconWrap.setAttribute("aria-hidden", "true");
+  iconWrap.append(svgIcon("empty", "empty-icon"));
+  box.append(iconWrap, node("p", headline, "empty-headline"));
+  if (subcopy) box.append(node("p", subcopy, "empty-subcopy"));
+  if (cta) box.append(cta);
+  return box;
 }
 
 function sameOrigin(path) {
@@ -125,11 +132,12 @@ function bindButton(id, handler) {
   });
 }
 
-function openReason(title, handler, impact = "") {
+function openReason(title, handler, impact = "", destructive = false) {
   reasonHandler = handler;
   byId("reason-title").textContent = title;
   byId("reason-impact").textContent = impact;
   byId("reason-impact").hidden = !impact;
+  byId("confirm-reason").classList.toggle("danger", destructive);
   byId("reason-form").reset();
   byId("reason-error").hidden = true;
   byId("reason-dialog").showModal();
@@ -154,14 +162,23 @@ onSubmit(byId("reason-form"), async (data) => {
 });
 
 async function loadJobs(connection) {
-  const result = await request(connection, connection.root + "/jobs");
-  if (connection !== session) return;
-  byId("jobs").replaceChildren(...result.items.map((item) => {
-    const button = action(item.title || "岗位 " + item.id, () => selectJob(connection, item.id));
-    if (job?.id === item.id) button.setAttribute("aria-current", "true");
-    return button;
-  }));
-  if (!result.items.length) byId("jobs").append(node("p", "还没有岗位。"));
+  const list = byId("jobs");
+  list.setAttribute("aria-busy", "true");
+  if (!list.children.length) list.replaceChildren(skeletonStack(2));
+  try {
+    const result = await request(connection, connection.root + "/jobs");
+    if (connection !== session) return;
+    list.replaceChildren(...result.items.map((item) => {
+      const button = action(item.title || "岗位 " + item.id, () => selectJob(connection, item.id));
+      if (job?.id === item.id) button.setAttribute("aria-current", "true");
+      return button;
+    }));
+    if (!result.items.length) {
+      list.append(emptyCard("还没有岗位。", "点击右上角「新建」创建首个招聘岗位。"));
+    }
+  } finally {
+    if (connection === session) list.setAttribute("aria-busy", "false");
+  }
 }
 
 async function selectJob(connection, id) {
@@ -191,6 +208,7 @@ async function selectJob(connection, id) {
     work.status === "open" ? "success" : work.status === "closed" ? "danger" : "info"),
   " · 版本 " + (work.latestVersion || "—"));
   byId("publish-job").hidden = !work.draftVersion || work.status === "closed";
+  byId("invite-action").hidden = work.status !== "open";
   byId("invite").hidden = work.status !== "open";
   byId("invite-help").hidden = work.status !== "open";
   byId("close-job-zone").hidden = work.status === "closed";
@@ -211,34 +229,42 @@ function updateFilters(values) {
 
 async function loadCandidates(work, cursor) {
   const stamp = ++queueLoad;
-  const params = new URLSearchParams();
-  if (selection.route) params.set("route", selection.route);
-  if (selection.status) params.set("status", selection.status);
-  if (cursor) params.set("cursor", cursor);
-  const result = await request(work.session, jobPath(work) + "/applications?" + params);
-  if (work !== job || stamp !== queueLoad) return;
   const list = byId("candidate-list");
-  if (!cursor) list.replaceChildren();
-  for (const item of result.items) {
-    const detail = item.status === "active" ? routeNames[item.activeRoute] || "资料待评估" : statuses[item.status];
-    const button = action(item.displayName || "候选人 " + item.candidateId, () => selectCandidate(work, item.id));
-    button.append(" ", pill(detail, item.status === "withdrawn" ? "danger" : item.status === "decided" ? "success" :
-      item.activeRoute === "hr_review" ? "info" : "warning"));
-    if (candidate?.item.id === item.id) button.setAttribute("aria-current", "true");
-    list.append(button);
+  list.setAttribute("aria-busy", "true");
+  if (!cursor) list.replaceChildren(skeletonStack(3));
+  try {
+    const params = new URLSearchParams();
+    if (selection.route) params.set("route", selection.route);
+    if (selection.status) params.set("status", selection.status);
+    if (cursor) params.set("cursor", cursor);
+    const result = await request(work.session, jobPath(work) + "/applications?" + params);
+    if (work !== job || stamp !== queueLoad) return;
+    if (!cursor) list.replaceChildren();
+    for (const item of result.items) {
+      const detail = item.status === "active" ? routeNames[item.activeRoute] || "资料待评估" : statuses[item.status];
+      const button = action(item.displayName || "候选人 " + item.candidateId, () => selectCandidate(work, item.id));
+      button.append(" ", pill(detail, item.status === "withdrawn" ? "danger" : item.status === "decided" ? "success" :
+        item.activeRoute === "hr_review" ? "info" : "warning"));
+      if (candidate?.item.id === item.id) button.setAttribute("aria-current", "true");
+      list.append(button);
+    }
+    if (!list.children.length) {
+      const filtered = Boolean(selection.route || selection.status);
+      list.append(emptyCard(
+        "没有符合筛选条件的候选人。",
+        filtered ? "当前筛选条件下暂无记录，可清除筛选查看全部候选人。" : "可通过批量上传简历或分享投递链接接收候选人。",
+        filtered ? action("清除筛选", () => {
+          updateFilters({ route: "", status: "" });
+          return loadCandidates(work);
+        }, "outline btn-sm") : null,
+      ));
+    }
+    queueCursor = result.nextCursor;
+    byId("more-candidates").hidden = !queueCursor;
+    if (!cursor) await loadRouteCounts(work, stamp);
+  } finally {
+    if (work === job && stamp === queueLoad) list.setAttribute("aria-busy", "false");
   }
-  if (!list.children.length) {
-    const empty = node("div", undefined, "queue-empty");
-    empty.append(node("p", "没有符合筛选条件的候选人。"));
-    if (selection.route || selection.status) empty.append(action("清除筛选", () => {
-      updateFilters({ route: "", status: "" });
-      return loadCandidates(work);
-    }));
-    list.append(empty);
-  }
-  queueCursor = result.nextCursor;
-  byId("more-candidates").hidden = !queueCursor;
-  if (!cursor) await loadRouteCounts(work, stamp);
 }
 
 async function loadRouteCounts(work, stamp) {
@@ -259,9 +285,11 @@ async function selectCandidate(work, id, preferredRun = null) {
   const stamp = ++candidateLoad;
   const previous = candidate?.item.id === id ? candidate : null;
   const base = work.session.root + "/applications/" + id;
+  const panel = byId("candidate-panel");
+  panel.setAttribute("aria-busy", "true");
   if (!previous) {
     candidate = null;
-    byId("candidate-panel").hidden = true;
+    panel.hidden = true;
     closeEvidence(false);
     byId("candidate-actions").open = false;
     byId("routing-panel").open = false;
@@ -269,37 +297,41 @@ async function selectCandidate(work, id, preferredRun = null) {
     for (const form of ["review-form", "decision-form", "manual-evidence-form", "routing-form", "thread-form"]) byId(form).reset();
     byId("revision-inputs").hidden = true;
   }
-  const [item, history, verification, routing] = await Promise.all([
-    request(work.session, jobPath(work) + "/applications/" + id),
-    request(work.session, base + "/evaluations"),
-    request(work.session, base + "/verification-requests"),
-    request(work.session, base + "/routing-decisions"),
-  ]);
-  const runId = preferredRun || item.currentRunId || history.items[0]?.runId;
-  const evaluation = runId ? await request(work.session, base + "/evaluations/" + runId) : null;
-  if (work !== job || stamp !== candidateLoad) return;
-  const state = { work, item, evaluation, history: history.items, routing, verification, mailLoad: 0, evalLoad: 0 };
-  candidate = state;
-  byId("candidate-panel").hidden = false;
-  const active = item.status === "active";
-  byId("candidate-name").textContent = item.displayName || "候选人 " + item.candidateId;
-  byId("candidate-id").textContent = "候选人 ID " + item.candidateId;
-  byId("candidate-route").replaceChildren(pill(active ? routeNames[item.activeRoute] || "资料待评估" : statuses[item.status],
-    item.status === "withdrawn" ? "danger" : item.status === "decided" ? "success" : active && item.activeRoute !== "hr_review" ? "warning" : "info"));
-  byId("evaluate").hidden = item.status === "withdrawn" || !work.currentVersion;
-  byId("evaluate-action").hidden = byId("evaluate").hidden;
-  byId("withdraw-zone").hidden = item.status === "withdrawn";
-  byId("manual-evidence-form").hidden = item.status === "withdrawn";
-  const evalOptions = byId("evaluation-select");
-  evalOptions.replaceChildren(...history.items.map((run) =>
-    option("评估 " + run.runId + " · 岗位版本 " + run.jobVersion + " · " + (statuses[run.status] || "状态待确认"), run.runId)));
-  if (runId && !history.items.some((run) => run.runId === runId)) evalOptions.append(option("评估 " + runId, runId));
-  evalOptions.value = runId || "";
-  byId("evaluation-history").hidden = !runId;
-  renderEvaluation(state);
-  renderRouting(state);
-  renderVerification(state);
-  await Promise.all([loadCandidates(work), loadMail(state)]);
+  try {
+    const [item, history, verification, routing] = await Promise.all([
+      request(work.session, jobPath(work) + "/applications/" + id),
+      request(work.session, base + "/evaluations"),
+      request(work.session, base + "/verification-requests"),
+      request(work.session, base + "/routing-decisions"),
+    ]);
+    const runId = preferredRun || item.currentRunId || history.items[0]?.runId;
+    const evaluation = runId ? await request(work.session, base + "/evaluations/" + runId) : null;
+    if (work !== job || stamp !== candidateLoad) return;
+    const state = { work, item, evaluation, history: history.items, routing, verification, mailLoad: 0, evalLoad: 0 };
+    candidate = state;
+    panel.hidden = false;
+    const active = item.status === "active";
+    byId("candidate-name").textContent = item.displayName || "候选人 " + item.candidateId;
+    byId("candidate-id").textContent = "候选人 ID " + item.candidateId;
+    byId("candidate-route").replaceChildren(pill(active ? routeNames[item.activeRoute] || "资料待评估" : statuses[item.status],
+      item.status === "withdrawn" ? "danger" : item.status === "decided" ? "success" : active && item.activeRoute !== "hr_review" ? "warning" : "info"));
+    byId("evaluate").hidden = item.status === "withdrawn" || !work.currentVersion;
+    byId("evaluate-action").hidden = byId("evaluate").hidden;
+    byId("withdraw-zone").hidden = item.status === "withdrawn";
+    byId("manual-evidence-form").hidden = item.status === "withdrawn";
+    const evalOptions = byId("evaluation-select");
+    evalOptions.replaceChildren(...history.items.map((run) =>
+      option("评估 " + run.runId + " · 岗位版本 " + run.jobVersion + " · " + (statuses[run.status] || "状态待确认"), run.runId)));
+    if (runId && !history.items.some((run) => run.runId === runId)) evalOptions.append(option("评估 " + runId, runId));
+    evalOptions.value = runId || "";
+    byId("evaluation-history").hidden = !runId;
+    renderEvaluation(state);
+    renderRouting(state);
+    renderVerification(state);
+    await Promise.all([loadCandidates(work), loadMail(state)]);
+  } finally {
+    if (work === job && stamp === candidateLoad) panel.setAttribute("aria-busy", "false");
+  }
 }
 
 async function refreshCandidate(state, runId = state.evaluation?.runId) {
@@ -322,40 +354,51 @@ function renderEvaluation(state) {
   byId("save-decision").hidden = byId("decision-form").hidden;
   byId("decision-form").elements.reviewId.replaceChildren(...reviews.map((item) =>
     option((reviewNames[item.decision] || "复核") + " · " + item.reason, item.id)));
-  if (evaluation?.evaluatorVersion) panel.append(node("p", "评估器版本 · " + evaluation.evaluatorVersion, "secondary"));
-  if (evaluation?.errorCode) panel.append(node("p", "评估错误 · " + evaluation.errorCode));
+  if (evaluation?.errorCode) {
+    const err = node("p", "评估错误 · " + evaluation.errorCode, "notice");
+    err.setAttribute("data-error", "");
+    panel.append(err);
+  }
   if (!evaluation || evaluation.status !== "complete") {
-    panel.append(node("p", evaluation ? "评估" + (statuses[evaluation.status] || "状态待确认") + "。" : "此申请尚无评估记录。"));
+    if (evaluation?.evaluatorVersion) panel.append(node("p", "评估器版本 · " + evaluation.evaluatorVersion, "secondary"));
+    panel.append(emptyCard(
+      evaluation ? "评估" + (statuses[evaluation.status] || "状态待确认") + "。" : "此申请尚无评估记录。",
+      evaluation ? "等待后台处理或查看上方错误信息后重新发起评估。" : "可通过「更多候选人操作」发起岗位规则评估。",
+    ));
     return;
   }
   const summary = node("div", undefined, "assessment-summary");
   const scored = evaluation.dimensions.filter((dimension) => dimension.score !== null && dimension.evidenceIds.length);
-  summary.append(node("p", scored.length + "/" + evaluation.dimensions.length + " 维度有据", "secondary"));
+  summary.append(node("p", scored.length + "/" + evaluation.dimensions.length + " 维度有据", "coverage-metric"));
+  if (evaluation.evaluatorVersion) summary.append(node("span", "评估器版本 · " + evaluation.evaluatorVersion, "badge"));
   const hardFlags = evaluation.requirements.filter((item) => item.kind === "required" && ["unmet", "conflict"].includes(item.result));
   if (hardFlags.length) summary.append(pill("硬性条件需复核 · " + hardFlags.map((item) => item.description).join("、"), "danger"));
   const columns = node("div", undefined, "assessment-columns");
-  const requirements = node("section");
-  const dimensions = node("section");
+  const requirements = node("section", undefined, "assessment-column");
+  const dimensions = node("section", undefined, "assessment-column");
   requirements.append(node("h3", "岗位条件"));
   dimensions.append(node("h3", "评分维度"));
   columns.append(requirements, dimensions);
   panel.append(summary, columns);
   for (const requirement of evaluation.requirements) {
     const article = node("article", undefined, "assessment");
+    article.dataset.result = requirement.result || "unknown";
     const heading = node("div", undefined, "evidence-heading");
     heading.append(node("span", kinds[requirement.kind] || "岗位条件", "badge"),
       pill(results[requirement.result] || "待确认", { met: "success", unmet: "danger", conflict: "danger", unknown: "warning" }[requirement.result]));
     article.append(heading,
       node("h3", requirement.description || "岗位条件 " + requirement.id),
       node("p", readableReason(requirement.reason)));
-    appendEvidence(state, article, requirement.evidenceIds);
+    appendEvidence(state, article, requirement.evidenceIds, requirement.description ? [requirement.description] : []);
     requirements.append(article);
   }
   for (const dimension of evaluation.dimensions) {
     const article = node("article", undefined, "assessment dimension");
     const heading = node("div", undefined, "evidence-heading");
     heading.append(node("h3", dimension.name || "评估维度"),
-      node("span", dimension.score === null ? results[dimension.status] || "待验证" : dimension.score + " 分", "score"));
+      dimension.score === null
+        ? pill(results[dimension.status] || "待验证", "warning")
+        : node("span", dimension.score + " 分", "score"));
     article.append(heading);
     if (dimension.score !== null) {
       const meter = node("meter");
@@ -365,21 +408,21 @@ function renderEvaluation(state) {
       article.append(meter);
     }
     article.append(node("p", "评分依据 · " + dimension.rubric, "secondary"), node("p", readableReason(dimension.rationale)));
-    const notes = node("div", undefined, "field-grid");
-    if (dimension.strengths) notes.append(node("p", "优势 · " + dimension.strengths));
-    if (dimension.limitations) notes.append(node("p", "不足 · " + dimension.limitations));
+    const notes = node("div", undefined, "dimension-notes");
+    if (dimension.strengths) notes.append(node("p", "优势 · " + dimension.strengths, "note-box note-box-strength"));
+    if (dimension.limitations) notes.append(node("p", "不足 · " + dimension.limitations, "note-box note-box-limit"));
     if (notes.childElementCount) article.append(notes);
-    appendEvidence(state, article, dimension.evidenceIds);
+    appendEvidence(state, article, dimension.evidenceIds, dimension.name ? [dimension.name] : []);
     dimensions.append(article);
     if (dimension.evidenceIds.length) scoreOptions.append(option(dimension.name || dimension.rubric, dimension.scoreId));
   }
   updateRevisionOptions();
 }
 
-function appendEvidence(state, article, ids) {
+function appendEvidence(state, article, ids, highlightTerms = []) {
   const controls = node("div", undefined, "evidence-links");
   for (const id of ids) {
-    const button = action("查看证据 " + id, () => revealEvidence(state, id, button));
+    const button = action("查看证据 " + id, () => revealEvidence(state, id, button, highlightTerms), "outline btn-sm");
     button.setAttribute("aria-controls", "evidence-drawer");
     button.setAttribute("aria-expanded", "false");
     controls.append(button);
@@ -387,9 +430,47 @@ function appendEvidence(state, article, ids) {
   article.append(controls);
 }
 
+function buildHighlightedBlockquote(excerpt, terms, locator) {
+  const quote = node("blockquote");
+  const text = String(excerpt ?? "");
+  if (!text) return quote;
+
+  const ranges = [];
+  const lower = text.toLowerCase();
+  const candidates = (terms || []).map((t) => String(t).trim()).filter(Boolean)
+    .sort((a, b) => b.length - a.length);
+  for (const term of candidates) {
+    const needle = term.toLowerCase();
+    let offset = 0;
+    while (offset < lower.length) {
+      const idx = lower.indexOf(needle, offset);
+      if (idx === -1) break;
+      const end = idx + term.length;
+      if (!ranges.some(([s, e]) => idx < e && end > s)) ranges.push([idx, end]);
+      offset = end;
+    }
+  }
+  if (!ranges.length && locator && typeof locator.start === "number" && typeof locator.end === "number") {
+    const start = Math.max(0, Math.min(text.length, locator.start));
+    const end = Math.max(start, Math.min(text.length, locator.end));
+    if (end > start) ranges.push([start, end]);
+  }
+  ranges.sort((a, b) => a[0] - b[0]);
+
+  let cursor = 0;
+  for (const [start, end] of ranges) {
+    if (start > cursor) quote.append(document.createTextNode(text.slice(cursor, start)));
+    quote.append(node("mark", text.slice(start, end), "evidence-hit"));
+    cursor = end;
+  }
+  if (cursor < text.length) quote.append(document.createTextNode(text.slice(cursor)));
+  return quote;
+}
+
 function closeEvidence(restore = true) {
   ++evidenceRequest;
   byId("evidence-drawer").hidden = true;
+  byId("drawer-backdrop").hidden = true;
   byId("evidence-content").replaceChildren();
   evidenceTrigger?.setAttribute("aria-expanded", "false");
   if (restore && evidenceTrigger?.isConnected) evidenceTrigger.focus();
@@ -397,41 +478,52 @@ function closeEvidence(restore = true) {
 }
 
 byId("close-evidence").addEventListener("click", () => closeEvidence());
+byId("drawer-backdrop").addEventListener("click", () => closeEvidence());
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !byId("evidence-drawer").hidden && !document.querySelector("dialog[open]")) closeEvidence();
 });
 
-async function revealEvidence(state, id, trigger) {
+async function revealEvidence(state, id, trigger, highlightTerms = []) {
   const stamp = ++evidenceRequest;
   const connection = state.work.session;
-  const result = await request(connection, applicationPath(state) + "/evidence/" + id);
-  if (state !== candidate || !trigger.isConnected || stamp !== evidenceRequest) return;
-  const quote = node("div", undefined, "evidence-quote");
-  quote.append(node("blockquote", result.excerpt));
-  if (result.sourceType) quote.append(node("p", "来源 · " + result.sourceType));
-  if (result.confidence) quote.append(node("p", "可信度 · " + result.confidence));
-  if (result.locator) quote.append(node("p", "定位 · " + JSON.stringify(result.locator)));
-  if (result.responseRound) quote.append(node("p", "问题 " + result.questionId + " · 回答第 " + result.responseRound + " 轮"));
-  if (result.sourceUrl) {
-    quote.append(action("下载原始简历", async () => {
-      const grant = await request(connection, result.sourceUrl);
-      const response = await fetch(sameOrigin(grant.url), {
-        headers: { Authorization: "Bearer " + connection.token }, cache: "no-store", redirect: "error",
-      });
-      if (!response.ok) throw Error("原始证据暂不可用。");
-      const link = node("a");
-      link.href = URL.createObjectURL(await response.blob());
-      link.download = "原始简历" + (response.headers.get("Content-Type") === "application/pdf" ? ".pdf" : ".docx");
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(link.href), 5000);
-    }));
+  const drawer = byId("evidence-drawer");
+  const content = byId("evidence-content");
+  drawer.setAttribute("aria-busy", "true");
+  try {
+    const result = await request(connection, applicationPath(state) + "/evidence/" + id);
+    if (state !== candidate || !trigger.isConnected || stamp !== evidenceRequest) return;
+    const quote = node("div", undefined, "evidence-quote");
+    quote.append(buildHighlightedBlockquote(result.excerpt, highlightTerms, result.locator));
+    const meta = node("div", undefined, "evidence-meta-list");
+    if (result.sourceType) meta.append(node("p", "来源 · " + result.sourceType));
+    if (result.confidence) meta.append(node("p", "可信度 · " + result.confidence));
+    if (result.locator) meta.append(node("p", "定位 · " + JSON.stringify(result.locator), "evidence-locator"));
+    if (result.responseRound) meta.append(node("p", "问题 " + result.questionId + " · 回答第 " + result.responseRound + " 轮"));
+    if (meta.childElementCount) quote.append(meta);
+    if (result.sourceUrl) {
+      quote.append(action("下载原始简历", async () => {
+        const grant = await request(connection, result.sourceUrl);
+        const response = await fetch(sameOrigin(grant.url), {
+          headers: { Authorization: "Bearer " + connection.token }, cache: "no-store", redirect: "error",
+        });
+        if (!response.ok) throw Error("原始证据暂不可用。");
+        const link = node("a");
+        link.href = URL.createObjectURL(await response.blob());
+        link.download = "原始简历" + (response.headers.get("Content-Type") === "application/pdf" ? ".pdf" : ".docx");
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+      }));
+    }
+    evidenceTrigger?.setAttribute("aria-expanded", "false");
+    evidenceTrigger = trigger;
+    trigger.setAttribute("aria-expanded", "true");
+    content.replaceChildren(quote);
+    byId("drawer-backdrop").hidden = false;
+    drawer.hidden = false;
+    byId("close-evidence").focus();
+  } finally {
+    if (stamp === evidenceRequest) drawer.setAttribute("aria-busy", "false");
   }
-  evidenceTrigger?.setAttribute("aria-expanded", "false");
-  evidenceTrigger = trigger;
-  trigger.setAttribute("aria-expanded", "true");
-  byId("evidence-content").replaceChildren(quote);
-  byId("evidence-drawer").hidden = false;
-  byId("close-evidence").focus();
 }
 
 function updateRevisionOptions() {
@@ -444,7 +536,7 @@ function renderRouting(state) {
   const history = byId("routing-history");
   history.replaceChildren(...state.routing.items.map((item) => {
     const entry = node("li");
-    entry.append(node("strong", routeNames[item.route] || "分流待确认"),
+    entry.append(pill(routeNames[item.route] || "分流待确认", item.route === "hr_review" ? "info" : "warning"),
       node("p", readableReason(item.reason)),
       node("small", (item.reviewerId ? "HR " + item.reviewerId : "规则分流") + " · " + dateLabel(item.createdAt)));
     return entry;
@@ -459,9 +551,13 @@ function renderVerification(state) {
   const list = byId("verification-list");
   list.replaceChildren(...state.verification.items.map((item) => {
     const entry = node("li");
-    entry.append(node("strong", item.question),
-      node("p", (statuses[item.status] || "状态待确认") + (item.responses.length ?
-        " · 回复轮次 " + item.responses.map((response) => response.round).join("、") : " · 暂无回复")));
+    const tone = item.status === "answered" ? "success" : ["declined", "expired"].includes(item.status) ? "danger" : "warning";
+    const statusLine = node("p");
+    statusLine.append(pill(statuses[item.status] || "状态待确认", tone),
+      item.responses.length
+        ? " · 回复轮次 " + item.responses.map((response) => response.round).join("、")
+        : " · 暂无回复");
+    entry.append(node("strong", item.question), statusLine);
     if (item.resolution) entry.append(node("small", item.resolution.reason + " · " + dateLabel(item.resolution.resolvedAt)));
     if (item.status === "pending" && state.item.status !== "withdrawn") {
       const actions = node("div", undefined, "evidence-links");
@@ -469,8 +565,8 @@ function renderVerification(state) {
         actions.append(action(label, () => openReason(label, async (reason) => {
           await post(state.work.session, applicationPath(state) + "/verification-requests/" + item.id + "/status", { status, reason });
           await refreshCandidate(state);
-          notice("验证状态已记录。");
-        })));
+          notice("验证状态已记录。", false, "success");
+        }, "将结束该待验证问题并写入审计记录。", true), "outline btn-sm"));
       }
       entry.append(actions);
     }
@@ -482,39 +578,57 @@ function renderVerification(state) {
 
 async function loadAudit(work, cursor) {
   const stamp = ++work.auditLoad;
-  const path = jobPath(work) + "/audit-events";
-  const params = new URLSearchParams({ limit: "20" });
-  if (cursor) params.set("cursor", cursor);
-  const result = await request(work.session, path + "?" + params);
-  if (work !== job || stamp !== work.auditLoad) return;
+  const auditPanel = byId("audit-panel");
   const list = byId("audit-list");
-  if (!cursor) list.replaceChildren();
-  for (const entry of result.items) {
-    const row = node("tr");
-    const time = node("time", dateLabel(entry.occurredAt));
-    time.dateTime = entry.occurredAt;
-    for (const [label, value] of [
-      ["时间", time], ["操作者", entry.actorId ? String(entry.actorId) : "系统"],
-      ["动作", (auditNames[entry.action] || "其他操作") +
-        (entry.objectType ? " · " + entry.objectType + (entry.objectId ? " #" + entry.objectId : "") : "")],
-      ["理由", Object.hasOwn(auditReasons, entry.reason) ? auditReasons[entry.reason] : entry.reason || "无备注"],
-    ]) {
-      const cell = node("td");
-      cell.dataset.label = label;
-      cell.append(value);
-      row.append(cell);
+  auditPanel.setAttribute("aria-busy", "true");
+  if (!cursor) {
+    list.replaceChildren(...Array.from({ length: 4 }, () => {
+      const row = node("tr", undefined, "skeleton-row");
+      row.setAttribute("aria-hidden", "true");
+      for (let i = 0; i < 4; i += 1) {
+        const cell = node("td");
+        cell.append(node("div", undefined, "skeleton-line"));
+        row.append(cell);
+      }
+      return row;
+    }));
+  }
+  try {
+    const path = jobPath(work) + "/audit-events";
+    const params = new URLSearchParams({ limit: "20" });
+    if (cursor) params.set("cursor", cursor);
+    const result = await request(work.session, path + "?" + params);
+    if (work !== job || stamp !== work.auditLoad) return;
+    if (!cursor) list.replaceChildren();
+    for (const entry of result.items) {
+      const row = node("tr");
+      const time = node("time", dateLabel(entry.occurredAt));
+      time.dateTime = entry.occurredAt;
+      for (const [label, value] of [
+        ["时间", time], ["操作者", entry.actorId ? String(entry.actorId) : "系统"],
+        ["动作", (auditNames[entry.action] || "其他操作") +
+          (entry.objectType ? " · " + entry.objectType + (entry.objectId ? " #" + entry.objectId : "") : "")],
+        ["理由", Object.hasOwn(auditReasons, entry.reason) ? auditReasons[entry.reason] : entry.reason || "无备注"],
+      ]) {
+        const cell = node("td");
+        cell.dataset.label = label;
+        cell.append(value);
+        row.append(cell);
+      }
+      list.append(row);
     }
-    list.append(row);
+    if (!list.children.length) {
+      const row = node("tr");
+      const cell = node("td", "暂无操作记录。", "audit-empty-cell");
+      cell.colSpan = 4;
+      row.append(cell);
+      list.append(row);
+    }
+    auditCursor = result.nextCursor;
+    byId("more-audit").hidden = !auditCursor;
+  } finally {
+    if (work === job && stamp === work.auditLoad) auditPanel.setAttribute("aria-busy", "false");
   }
-  if (!list.children.length) {
-    const row = node("tr");
-    const cell = node("td", "暂无操作记录。");
-    cell.colSpan = 4;
-    row.append(cell);
-    list.append(row);
-  }
-  auditCursor = result.nextCursor;
-  byId("more-audit").hidden = !auditCursor;
 }
 
 function loadOpenAudit(work) {
@@ -538,27 +652,32 @@ async function loadMail(state) {
   if (!accounts.items.length) select.append(option("暂无授权账号", ""));
   form.hidden = state.item.status === "withdrawn" || !accounts.items.length;
   byId("threads").replaceChildren(...cards);
-  if (!cards.length) byId("threads").append(node("p", accounts.items.length ? "尚未开启邮件会话。" : "暂无授权发件账号。"));
+  if (!cards.length) byId("threads").append(node("p", accounts.items.length ? "尚未开启邮件会话。" : "暂无授权发件账号。", "secondary"));
 }
 
 function draftForm(state, path, previous) {
+  const uid = ++fieldUid;
   const form = node("form", undefined, "panel-form");
   const recipient = node("input");
   const body = node("textarea");
+  recipient.id = "draft-recipient-" + uid;
   recipient.type = "email";
   recipient.name = "recipient";
   recipient.maxLength = 254;
   recipient.required = true;
   recipient.value = previous?.recipient || "";
+  body.id = "draft-body-" + uid;
   body.name = "body";
   body.required = true;
   body.maxLength = 16000;
   body.rows = 3;
   body.value = previous?.body || "";
   for (const [text, input] of [["收件邮箱", recipient], ["首次联系正文", body]]) {
+    const group = node("div", undefined, "field-group");
     const label = node("label", text);
-    label.append(input);
-    form.append(label);
+    label.htmlFor = input.id;
+    group.append(label, input);
+    form.append(group);
   }
   const submit = node("button", previous ? "保存修订草稿" : "保存首次联系草稿");
   submit.type = "submit";
@@ -568,7 +687,7 @@ function draftForm(state, path, previous) {
     if (previous) payload.previousActionId = previous.id;
     await post(state.work.session, path + "/outbound-actions", payload);
     await loadMail(state);
-    notice("邮件草稿已保存。");
+    notice("邮件草稿已保存。", false, "success");
   });
   return form;
 }
@@ -588,19 +707,24 @@ function taskPanel(state, taskId) {
     const timestamp = node("p", "最近状态变更 · " + dateLabel(task.lastTransitionAt), "secondary");
     const controls = node("div", undefined, "evidence-links");
     for (const [name, label] of Object.entries(taskActionNames)) {
+      const destructive = name === "cancel";
       const button = action(label, () => openReason(label + "任务", async (reason) => {
         await post(connection, path + "/transitions", { expectedVersion: task.version, command: name, reason });
         await Promise.all([load(), loadOpenAudit(state.work)]);
-        notice("任务状态已更新。");
-      }));
+        notice("任务状态已更新。", false, "success");
+      }, destructive ? "取消后该外联任务将不再派发。" : "", destructive), destructive ? "outline danger btn-sm" : "outline btn-sm");
       button.disabled = !taskActions[task.status]?.includes(name);
       button.setAttribute("aria-disabled", String(button.disabled));
       controls.append(button);
     }
     details.replaceChildren(summary, timestamp);
-    if (task.errorCode) details.append(node("p", "任务错误 · " + task.errorCode));
+    if (task.errorCode) {
+      const err = node("p", "任务错误 · " + task.errorCode, "notice");
+      err.setAttribute("data-error", "");
+      details.append(err);
+    }
     if (task.steps?.length) {
-      const steps = node("ul");
+      const steps = node("ul", undefined, "task-steps");
       for (const step of task.steps) {
         steps.append(node("li", (step.operation || step.key) + " · 第 " + step.attempt + " 次 · " +
           (statuses[step.status] || step.status) + (step.errorCode ? " · " + step.errorCode : "")));
@@ -609,7 +733,7 @@ function taskPanel(state, taskId) {
     }
     details.append(controls);
   };
-  section.append(action("查询任务状态", load), details);
+  section.append(action("查询任务状态", load, "outline btn-sm"), details);
   return section;
 }
 
@@ -619,16 +743,18 @@ async function renderThread(state, thread) {
   const [drafts, messages] = await Promise.all([request(connection, path + "/outbound-actions"), request(connection, path + "/messages")]);
   const card = node("article", undefined, "mail-card");
   const modes = { agent: "Agent 会话", human: "人工会话", closed: "已关闭会话" };
-  card.append(node("h3", modes[thread.mode] || "邮件会话"));
+  const header = node("div", undefined, "mail-card-header");
+  header.append(node("h3", modes[thread.mode] || "邮件会话"));
   const editable = thread.mode === "agent" && state.item.status !== "withdrawn";
   if (editable) {
-    card.append(action("人工接管", () => openReason("人工接管邮件会话", async (reason) => {
+    header.append(action("人工接管", () => openReason("人工接管邮件会话", async (reason) => {
       await post(connection, path + "/takeovers", { expectedVersion: thread.version, reason });
       await Promise.all([loadMail(state), loadOpenAudit(state.work)]);
-      notice("已切换为人工会话。");
-    })));
-    if (!drafts.items.length) card.append(draftForm(state, path));
+      notice("已切换为人工会话。", false, "success");
+    }, "接管后 Agent 不再自动起草或跟进此会话。"), "outline btn-sm"));
   }
+  card.append(header);
+  if (editable && !drafts.items.length) card.append(draftForm(state, path));
   for (const draft of drafts.items) {
     const row = node("div", undefined, "mail-entry");
     const denied = draft.approvalDecision === "denied" && draft.status === "draft";
@@ -645,18 +771,18 @@ async function renderThread(state, thread) {
       const approve = async (decision, reason) => {
         await post(connection, approvalPath, { version: draft.version, decision, reason });
         await Promise.all([loadMail(state), loadOpenAudit(state.work)]);
-        notice(decision === "approved" ? "邮件已审批，等待派发。" : "邮件草稿已驳回。");
+        notice(decision === "approved" ? "邮件已审批，等待派发。" : "邮件草稿已驳回。", false, "success");
       };
       const controls = node("div", undefined, "evidence-links");
-      controls.append(action("批准此版本", () => approve("approved", "HR 审核了收件人及正文")),
+      controls.append(action("批准此版本", () => approve("approved", "HR 审核了收件人及正文"), "btn-sm"),
         action("驳回此版本", () => openReason("驳回邮件草稿", (reason) => approve("denied", reason),
-          "此版本会留下驳回记录，不进入派发。"), "outline danger"));
+          "此版本会留下驳回记录，不进入派发。", true), "outline danger btn-sm"));
       row.append(controls);
     }
     if (editable && draft.status === "draft" && draft.approvalDecision === "denied") {
       row.append(action("修订草稿", () => {
         if (!row.querySelector("form")) row.append(draftForm(state, path, draft));
-      }));
+      }, "outline btn-sm"));
     }
     if (draft.taskId) row.append(taskPanel(state, draft.taskId));
     card.append(row);
@@ -684,13 +810,20 @@ onSubmit(byId("connect-form"), async (values) => {
   byId("connect-form").reset();
   byId("connection").open = false;
   byId("new-job").disabled = false;
-  notice("工作台已连接。");
+  notice("工作台已连接。", false, "success");
 });
 
 function addEditorRow(kind, existing = null) {
+  const uid = ++fieldUid;
   const template = byId(kind === "hard" ? "hard-rule-template" : "dimension-template");
   const row = template.content.firstElementChild.cloneNode(true);
   const control = (name) => row.querySelector('[data-field="' + name + '"]');
+  for (const field of row.querySelectorAll("[data-field]")) {
+    const fieldName = field.dataset.field;
+    field.id = kind + "-" + fieldName + "-" + uid;
+    const label = row.querySelector('[data-label-for="' + fieldName + '"]');
+    if (label) label.htmlFor = field.id;
+  }
   if (kind === "hard") {
     control("description").value = existing?.description || "";
     control("accept").value = existing?.accept?.join("\n") || "";
@@ -826,7 +959,7 @@ onSubmit(byId("job-form"), async (values) => {
       await selectJob(connection, created.id);
     }
     byId("job-dialog").close();
-    notice("岗位草稿已保存，请检查后发布。");
+    notice("岗位草稿已保存，请检查后发布。", false, "success");
   } catch (error) {
     errorNotice.textContent = error.message;
     errorNotice.hidden = false;
@@ -839,15 +972,15 @@ bindButton("publish-job", async () => {
   const work = job;
   await post(work.session, jobPath(work) + "/versions/" + work.draftVersion + "/publish", { expectedVersion: work.latestVersion });
   if (work === job) await selectJob(work.session, work.id);
-  notice("岗位已发布。");
+  notice("岗位已发布。", false, "success");
 });
 byId("close-job").addEventListener("click", () => {
   const work = job;
   openReason("关闭岗位", async (reason) => {
     await post(work.session, jobPath(work) + "/closures", { expectedVersion: work.latestVersion, reason });
     if (work === job) await selectJob(work.session, work.id);
-    notice("岗位已关闭。");
-  }, "当前状态为" + (statuses[work.status] || "待确认") + "。关闭后停止接收新投递。");
+    notice("岗位已关闭。", false, "success");
+  }, "当前状态为" + (statuses[work.status] || "待确认") + "。关闭后停止接收新投递。", true);
 });
 bindButton("invite", async () => {
   const work = job;
@@ -856,7 +989,7 @@ bindButton("invite", async () => {
   byId("invite-row").hidden = false;
   byId("invite-url").value = sameOrigin(invite.url);
   byId("invite-url").select();
-  notice("投递链接已生成。");
+  notice("投递链接已生成。", false, "success");
 });
 bindButton("reload", () => candidate ? refreshCandidate(candidate) : loadCandidates(job));
 for (const [key, options] of Object.entries(filters)) {
@@ -880,6 +1013,8 @@ for (const [key, options] of Object.entries(filters)) {
 for (const link of document.querySelectorAll("[data-open-panel]")) {
   link.addEventListener("click", (event) => {
     event.preventDefault();
+    const menu = link.closest(".action-menu");
+    if (menu) menu.open = false;
     const panel = document.querySelector(link.hash);
     panel.open = true;
     panel.querySelector("summary").focus();
@@ -898,10 +1033,10 @@ bindButton("recommend", async () => {
   const batch = await post(work.session, jobPath(work) + "/recommendations", { jobVersion: work.currentVersion });
   const report = await request(work.session, batch.statusUrl);
   if (work !== job) return;
-  const list = node("ol");
+  const list = node("ol", undefined, "recommendations-list");
   for (const item of report.items) list.append(node("li", (item.report.displayName || "候选人 " + item.report.candidateId) +
     " · " + (item.report.ranking?.score ?? "待验证") + " · " + (item.eligibleNow ? "当前可推进" : "历史推荐")));
-  byId("recommendations").replaceChildren(report.items.length ? list : node("p", "没有符合条件的推荐。"));
+  byId("recommendations").replaceChildren(report.items.length ? list : node("p", "没有符合条件的推荐。", "secondary"));
 });
 onSubmit(byId("upload-form"), async (data) => {
   const work = job;
@@ -910,7 +1045,7 @@ onSubmit(byId("upload-form"), async (data) => {
   const manifest = await uploadFiles(jobPath(work), work.session.token, files);
   await post(work.session, jobPath(work) + "/imports", manifest);
   if (work === job) byId("upload-form").reset();
-  notice("简历已提交，处理完毕后可刷新查看。");
+  notice("简历已提交，处理完毕后可刷新查看。", false, "success");
 });
 onSubmit(byId("merge-form"), async (data) => {
   const work = job;
@@ -924,7 +1059,7 @@ onSubmit(byId("merge-form"), async (data) => {
     byId("merge-form").reset();
     await Promise.all([loadCandidates(work), loadOpenAudit(work)]);
   }
-  notice("合并复核已记录。");
+  notice("合并复核已记录。", false, "success");
 });
 
 byId("evaluation-select").addEventListener("change", () => runAction(async () => {
@@ -942,7 +1077,7 @@ bindButton("evaluate", async () => {
     jobVersion: state.work.currentVersion, expectedVersion: state.item.version,
   });
   await refreshCandidate(state, accepted.runId);
-  notice("评估已提交，处理完毕后可刷新查看。");
+  notice("评估已提交，处理完毕后可刷新查看。", false, "success");
 });
 byId("withdraw").addEventListener("click", () => {
   const state = candidate;
@@ -950,8 +1085,8 @@ byId("withdraw").addEventListener("click", () => {
     await post(state.work.session, jobPath(state.work) + "/applications/" + state.item.id + "/withdrawals",
       { expectedVersion: state.item.version, reason });
     await refreshCandidate(state);
-    notice("撤回已记录。");
-  }, "当前状态为" + (statuses[state.item.status] || "待确认") + "。撤回后将停止未派发邮件和待处理评估。");
+    notice("撤回已记录。", false, "success");
+  }, "当前状态为" + (statuses[state.item.status] || "待确认") + "。撤回后将停止未派发邮件和待处理评估。", true);
 });
 onSubmit(byId("routing-form"), async (data) => {
   const state = candidate;
@@ -962,7 +1097,7 @@ onSubmit(byId("routing-form"), async (data) => {
   });
   if (state === candidate) byId("routing-form").reset();
   await refreshCandidate(state, current.runId);
-  notice("分流已更新。");
+  notice("分流已更新。", false, "success");
 });
 bindButton("more-routes", async () => {
   const state = candidate;
@@ -987,7 +1122,7 @@ onSubmit(byId("manual-evidence-form"), async (data) => {
   await post(state.work.session, applicationPath(state) + "/evidence", Object.fromEntries(data));
   if (state === candidate) byId("manual-evidence-form").reset();
   await refreshCandidate(state);
-  notice("人工证据已录入，可发起新评估。");
+  notice("人工证据已录入，可发起新评估。", false, "success");
 });
 
 const reviewForm = byId("review-form");
@@ -1011,7 +1146,7 @@ onSubmit(reviewForm, async (data) => {
     byId("revision-inputs").hidden = true;
   }
   await refreshCandidate(state);
-  notice("复核已记录。");
+  notice("复核已记录。", false, "success");
 });
 onSubmit(byId("decision-form"), async (data) => {
   const state = candidate;
@@ -1021,12 +1156,12 @@ onSubmit(byId("decision-form"), async (data) => {
   });
   if (state === candidate) byId("decision-form").reset();
   await refreshCandidate(state);
-  notice("决定已记录。");
+  notice("决定已记录。", false, "success");
 });
 onSubmit(byId("thread-form"), async (data) => {
   const state = candidate;
   await post(state.work.session, applicationPath(state) + "/threads", { accountId: data.get("account"),
     standardTopics: data.getAll("topics") });
   await Promise.all([loadMail(state), loadOpenAudit(state.work)]);
-  notice("邮件会话已打开。");
+  notice("邮件会话已打开。", false, "success");
 });

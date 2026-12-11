@@ -9,19 +9,73 @@
   <script type="module" src="/assets/apply.js"></script>
 </head>
 <body class="application-page">
-  <header class="masthead"><div class="brand"><span class="brand-mark" aria-hidden="true"></span> HR Agent</div><span class="masthead-label">岗位投递</span></header>
+  <header class="masthead">
+    <div class="masthead-left">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" fill="currentColor"></rect>
+            <rect x="9" y="2.5" width="4.5" height="4.5" rx="1" fill="currentColor" opacity="0.72"></rect>
+            <rect x="2.5" y="9" width="4.5" height="4.5" rx="1" fill="currentColor" opacity="0.72"></rect>
+            <rect x="9" y="9" width="4.5" height="4.5" rx="1" fill="currentColor"></rect>
+          </svg>
+        </span>
+        HR Agent
+      </div>
+      <span class="masthead-label">岗位投递</span>
+    </div>
+  </header>
   <main class="application-sheet">
     <p id="status" class="notice" role="status" aria-live="polite">正在核对投递链接。</p>
-    <div id="job-info" hidden><h1 id="job-title">岗位投递</h1><p id="job-description"></p></div>
-    <form id="apply-form" hidden>
+    <p id="workflow-error" class="notice" role="alert" data-error hidden></p>
+    <div id="job-loading" class="apply-loading" aria-busy="true">
+      <div class="skeleton-stack" aria-hidden="true">
+        <div class="skeleton-card"></div>
+        <div class="skeleton-card skeleton-card-lg"></div>
+      </div>
+    </div>
+    <section id="job-info" hidden>
+      <h1 id="job-title">岗位投递</h1>
+      <div class="job-description-card">
+        <p id="job-description"></p>
+      </div>
+    </section>
+    <form id="apply-form" novalidate hidden>
       <h2>填写投递资料</h2>
-      <label>联系邮箱 <input name="email" type="email" autocomplete="email" maxlength="254" required></label>
-      <label>简历（PDF 或 DOCX，最大 10 MB） <input name="resume" type="file" accept=".pdf,.docx" required></label>
+      <div class="field-group">
+        <label for="apply-email">联系邮箱</label>
+        <input id="apply-email" name="email" type="email" autocomplete="email" maxlength="254" aria-describedby="email-hint email-error" required>
+        <p id="email-hint" class="field-hint">用于接收该岗位的评估进展与后续面试沟通。</p>
+        <p id="email-error" class="field-error" role="alert" hidden></p>
+      </div>
+      <div class="field-group">
+        <label for="apply-resume">简历（PDF 或 DOCX，最大 10 MB）</label>
+        <input id="apply-resume" name="resume" type="file" accept=".pdf,.docx" aria-describedby="resume-hint resume-error" required>
+        <p id="resume-hint" class="field-hint">支持单个 PDF 或 DOCX 文件，建议包含项目经历与核心技能。</p>
+        <p id="resume-error" class="field-error" role="alert" hidden></p>
+      </div>
       <p id="privacy-notice"></p>
-      <label class="checkbox"><input name="confirm" type="checkbox" required> 我已阅读资料处理说明，同意提交本次投递。</label>
+      <div class="field-group">
+        <label class="checkbox" for="apply-confirm">
+          <input id="apply-confirm" name="confirm" type="checkbox" aria-describedby="confirm-error" required>
+          <span>我已阅读资料处理说明，同意提交本次投递。</span>
+        </label>
+        <p id="confirm-error" class="field-error" role="alert" hidden></p>
+      </div>
       <button type="submit">提交申请</button>
     </form>
-    <section id="receipt" hidden><h2>投递回执</h2><p id="receipt-status" role="status"></p><button id="check" class="outline">查询状态</button></section>
+    <section id="receipt" class="receipt-card" hidden>
+      <h2>
+        <svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+          <circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"></circle>
+          <path d="M5.2 8.2l1.9 1.9 3.7-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path>
+        </svg>
+        投递回执
+      </h2>
+      <div id="receipt-status" class="receipt-status-text" role="status" aria-live="polite"></div>
+      <dl id="receipt-meta" class="receipt-meta"></dl>
+      <button id="check" type="button" class="outline">查询状态</button>
+    </section>
   </main>
 </body>
 </html>

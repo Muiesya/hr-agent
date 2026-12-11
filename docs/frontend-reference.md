@@ -79,3 +79,28 @@
   - **Cal.com**（仅核实 `apps/web/package.json` 技术栈，表单分区与响应式抽屉源码实现**未核实**）。
   - **Refine**（仅核实 `packages/core/package.json` 版本与依赖，三类契约与 URL query 源码实现**未核实**）。
   - **Twenty**「列表行 hover 露出操作」具体 CSS 显隐逻辑**未核实**（仅确认 `RecordTableActionRow.tsx` 存在）；**Directus** 列表多条件 chips 视图组合逻辑**未核实**。
+
+## 本地 CRM 参考（`AiNativeCrm-main`）
+
+> 只读调研本地 Next.js 16 + React 19 + Tailwind 4 + Radix UI/shadcn 仓库 `E:\实习简历\AiNativeCrm-main`（`pi-native-crm`），核实了 `app/globals.css`、`docs/design-system/04-density-aerada.md`、`docs/design-system/10-neutral-refresh.md`、`app/app/_components/AppShell.tsx`、`components/shell/Sidebar.tsx`、`components/empty/EmptyState.tsx`、`components/ui/badge.tsx`、`components/ui/table.tsx`、`components/ui/sheet.tsx` 与 `app/app/audit/_client.tsx`。遵循零构建链与严格 CSP 红线，只迁移设计思路，不引入任何框架、样式库或依赖。
+
+### 已落地到原生前端的做法
+
+1. **中性冷灰层级与浅色侧栏（`app/globals.css`、`10-neutral-refresh.md`）**：采用低饱和冷灰底色（`#f7f8fa` 画布、`#f9fafb` 侧栏、`#ffffff` 卡片、`#f1f2f4` 辅助底、`#e5e7eb` 细边框、`#1d1d1f` 主文字），降低 HR 长时间筛选的视觉疲劳；抽屉与弹窗遮罩采用轻盈半透明（`rgba(29, 29, 31, 0.28)`），避免大面积死黑压迫感。
+2. **Aerada 呼吸感密度分级（`04-density-aerada.md`）**：按交互意图区分行高令牌——候选人队列可点击行采用舒展命中区（`--density-row: 52px`），侧栏岗位导航保持紧凑（`--density-nav-row: 38px`），审计表维持中等数据密度（`--density-table-row: 44px`），表单控件保持 `36px` 固定高度。
+3. **结构化空状态卡片（`components/empty/EmptyState.tsx`）**：空态统一为「圆形浅底图标徽章 + 粗体标题 + 辅助说明文案 + 恢复动作按钮（如清除筛选）」，替代单行干瘪文字。
+4. **审计表骨架行与动效/层级令牌（`app/app/audit/_client.tsx`、`app/globals.css`）**：审计面板首次加载时在 `<tbody>` 渲染 4 行 4 列 `.skeleton-line` 骨架行，配合 `aria-busy="true"` 与 `prefers-reduced-motion` 静态保底；统一 `--z-*` 层级令牌、`--ease-out` 缓动曲线与细窄滚动条样式。
+5. **移动端溢出诚实校验（`app/globals.css` 注释实证）**：不依赖 `html/body` 的 `overflow-x: hidden/clip` 掩盖超宽元素，同时在浏览器门禁断言 `documentElement.scrollWidth <= clientWidth` 与 `body.scrollWidth <= clientWidth`。
+
+### 后续可选（暂不改后端/范围外）
+
+- 深浅双主题切换（`[data-theme="dark"]` 与子目录亮色镜像）——当前工作台固定亮色（`color-scheme: light`），后续如需夜间模式可按相同语义令牌扩展。
+- 侧栏折叠与快捷命令面板（`Sidebar.tsx` / `CommandPalette.tsx`）——当前岗位数较少，待多岗位高频切换时再考虑原生 `<dialog>` 检索。
+- 审计面板多条件筛选与 CSV 导出（`app/app/audit/_client.tsx`）——需后端接口支持筛选参数与导出端点，不在本次纯前端范围。
+
+### 明确放弃的做法及原因
+
+- **Next.js / React / Tailwind 4 / Radix / shadcn / Phosphor / Lucide / TanStack Query & Virtual / Sonner / Zod**：违反零构建链与零依赖红线。
+- **无边框半透明状态徽章（`Badge` `border-transparent` + `rgba(..., 0.12)`）**：在 HR 治理场景与 Windows `forced-colors` 高对比度模式下辨识度弱于我们的实色 1px 边框 + 深色文字（≥ 4.5:1）+ 内联 SVG 前缀三重编码。
+- **运行时注入租户 `<style id="marca-instalacao">` 与全屏 `100dvh` 内联 `style` 锁定**：与严格 CSP（`default-src 'self'`、禁内联样式）冲突，且评估工作台更适合自然文档流滚动。
+

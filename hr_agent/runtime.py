@@ -12,7 +12,7 @@ from .evaluation import EvaluationService
 from .hr_review import HRReviewService
 from .ingest import IntakeService
 from .jobs import JobService
-from .mail_gateway import MailGateway
+from .mail_gateway import build_mail_gateway
 from .model_gateway import EvaluationGateway
 from .routing import RoutingService
 from .screening import ScreeningRunner
@@ -38,7 +38,8 @@ def application():
 
 def build_mail(intake):
     return CommunicationService(
-        intake, MailGateway(os.environ.get("HR_AGENT_MAIL_GATEWAY_URL"), os.environ.get("HR_AGENT_MAIL_GATEWAY_TOKEN")),
+        intake, build_mail_gateway(os.getenv("HR_AGENT_MAIL_GATEWAY_URL"), os.getenv("HR_AGENT_MAIL_GATEWAY_TOKEN"),
+                                   provider=os.getenv("HR_AGENT_MAIL_PROVIDER", "gateway")),
         os.environ.get("HR_AGENT_MAIL_WEBHOOK_SECRET", "").encode(),
     )
 

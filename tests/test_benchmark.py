@@ -19,3 +19,15 @@ def test_fixed_baseline_is_green_and_identifies_a_changed_expectation():
 
     altered = run_benchmark(dataset, route_overrides={"known-missing": "manual_review"})
     assert altered["failures"] == ["known-missing"]
+
+
+def test_pilot_comparison_reports_medians_agreement_and_differences():
+    from hr_agent.benchmark import run_pilot_comparison
+
+    dataset = Path(__file__).resolve().parent / "fixtures" / "pilot-comparison-sample.json"
+    report = run_pilot_comparison(dataset)
+    assert report["metrics"] == {
+        "samples": 4, "manualMedianMs": 390000, "agentMedianMs": 115000,
+        "hardConditionAgreement": 0.75, "routingAgreement": 0.75, "missingMisclassifiedAsUnmet": 1,
+    }
+    assert [case["id"] for case in report["differences"]] == ["synthetic-missing"]

@@ -1,0 +1,13 @@
+{
+  "datasetVersion": "pilot-comparison-synthetic-v1",
+  "cases": [
+    {"id": "synthetic-documented", "manualElapsedMs": 360000, "agentElapsedMs": 100000,
+     "manualHard": "met", "agentHard": "met", "manualRoute": "hr_review", "agentRoute": "hr_review"},
+    {"id": "synthetic-missing", "manualElapsedMs": 420000, "agentElapsedMs": 130000,
+     "manualHard": "unknown", "agentHard": "unmet", "manualRoute": "needs_info", "agentRoute": "manual_review"},
+    {"id": "synthetic-contradictory", "manualElapsedMs": 520000, "agentElapsedMs": 150000,
+     "manualHard": "conflict", "agentHard": "conflict", "manualRoute": "manual_review", "agentRoute": "manual_review"},
+    {"id": "synthetic-explicit-unmet", "manualElapsedMs": 300000, "agentElapsedMs": 90000,
+     "manualHard": "unmet", "agentHard": "unmet", "manualRoute": "manual_review", "agentRoute": "manual_review"}
+  ]
+}

@@ -1,6 +1,7 @@
 """Structured evaluation adapter for a configured HTTPS model gateway."""
 
 import json
+import os
 import urllib.error
 import urllib.request
 from http.client import HTTPException
@@ -35,6 +36,36 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost"}
+
+
+def allowed_gateway_url(parsed):
+    if not parsed.hostname or parsed.username is not None or parsed.password is not None:
+        return False
+    return parsed.scheme == "https" or (
+        parsed.scheme == "http" and parsed.hostname in LOOPBACK_HOSTS
+        and os.getenv("HR_AGENT_ALLOW_INSECURE_LOCAL_GATEWAY") == "1"
+    )
+
+
+def loopback_url(parsed):
+    port = f":{parsed.port}" if parsed.port is not None else ""
+    return parsed._replace(netloc="127.0.0.1" + port).geturl()
+
+
+def gateway_request(endpoint, headers, data):
+    parsed = urlsplit(endpoint)
+    # Keep sandbox traffic on IPv4 loopback even with proxy or hosts-file overrides.
+    if parsed.scheme == "http":
+        if not allowed_gateway_url(parsed):
+            raise ValueError("plain HTTP is only enabled for the local gateway")
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+        endpoint = loopback_url(parsed)
+    else:
+        opener = urllib.request.build_opener(NoRedirect())
+    return opener, urllib.request.Request(endpoint, data=data, headers=headers, method="POST")
+
+
 class EvaluationGateway:
     def __init__(self, endpoint=None, token=None, version=None, *, provider="gateway", response_format="json_schema"):
         if provider not in {"gateway", "openai_compatible"}:
@@ -46,8 +77,7 @@ class EvaluationGateway:
                 parsed = urlsplit(endpoint)
             except ValueError:
                 raise ValueError("model gateway must be an HTTPS URL without embedded credentials") from None
-            if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
-                    or parsed.password is not None or parsed.fragment):
+            if not allowed_gateway_url(parsed) or parsed.fragment:
                 raise ValueError("model gateway must be an HTTPS URL without embedded credentials")
             if not token or not version:
                 raise ValueError("model gateway credentials and version are required")
@@ -101,12 +131,12 @@ class EvaluationGateway:
             raise EvaluationError("model_unconfigured")
         chat = self.provider == "openai_compatible"
         body = self._chat_payload(payload) if chat else payload
-        request = urllib.request.Request(
-            self.endpoint, data=json.dumps(body, ensure_ascii=False).encode(),
-            headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.token}"}, method="POST",
-        )
         try:
-            with urllib.request.build_opener(NoRedirect()).open(request, timeout=timeout) as response:
+            opener, request = gateway_request(
+                self.endpoint, {"Content-Type": "application/json", "Authorization": f"Bearer {self.token}"},
+                json.dumps(body, ensure_ascii=False).encode(),
+            )
+            with opener.open(request, timeout=timeout) as response:
                 data = response.read(MAX_RESPONSE_BYTES + 1)
                 if len(data) > MAX_RESPONSE_BYTES:
                     raise EvaluationError("invalid_model_output")

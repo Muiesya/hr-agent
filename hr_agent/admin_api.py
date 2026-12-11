@@ -32,6 +32,19 @@ def install_admin_routes(app, service, admin_actor):
     members = base + "/members"
     grants = base + "/jobs/{job_id}/grants"
     accounts = base + "/communication-accounts"
+    privacy = base + "/privacy"
+
+    @app.get(privacy + "/retention-candidates")
+    def retention_candidates(cursor: RESOURCE_ID | None = None, limit: PAGE_LIMIT = 25, identity=Depends(admin_actor)):
+        return service.retention_candidates(identity, int(cursor or 0), limit)
+
+    @app.post(privacy + "/retention-candidates/{candidate_id}/erasure-requests", status_code=201)
+    def approve_retention(candidate_id: RESOURCE_ID, key: IDEMPOTENCY_KEY, identity=Depends(admin_actor)):
+        return service.approve_retention(identity, int(candidate_id), key)
+
+    @app.get(privacy + "/erasure-requests")
+    def erasure_queue(cursor: RESOURCE_ID | None = None, limit: PAGE_LIMIT = 25, identity=Depends(admin_actor)):
+        return service.erasure_queue(identity, int(cursor or 0), limit)
 
     @app.get(members)
     def list_members(cursor: RESOURCE_ID | None = None, limit: PAGE_LIMIT = 25, identity=Depends(admin_actor)):

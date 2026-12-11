@@ -13,6 +13,25 @@ from test_routing import routing_app
 from test_hr_review import hr_app
 
 
+@pytest.mark.parametrize("endpoint", ["http://localhost:8888", "http://127.0.0.1:8888"])
+def test_gateway_http_requires_loopback_and_explicit_opt_in(monkeypatch, endpoint):
+    from hr_agent.mail_gateway import build_mail_gateway
+    from hr_agent.model_gateway import EvaluationGateway
+
+    factories = (lambda url: build_mail_gateway(url, "fixture-token"),
+                 lambda url: EvaluationGateway(url, "fixture-token", "fixture-model"))
+    for factory in factories:
+        monkeypatch.delenv("HR_AGENT_ALLOW_INSECURE_LOCAL_GATEWAY", raising=False)
+        with pytest.raises(ValueError, match="HTTPS"):
+            factory(endpoint)
+        monkeypatch.setenv("HR_AGENT_ALLOW_INSECURE_LOCAL_GATEWAY", "1")
+        assert factory(endpoint).endpoint == endpoint
+        for remote in ("http://192.0.2.1", "http://127.0.0.2", "http://localhost.example.invalid",
+                       "http://@localhost"):
+            with pytest.raises(ValueError, match="HTTPS"):
+                factory(remote)
+
+
 class FixtureMail:
     def __init__(self):
         self.sent = []
@@ -76,6 +95,103 @@ def approve(client, root, headers, action):
         f"{root}/outbound-actions/{action['id']}/approvals", headers={**headers, "Idempotency-Key": "approve"},
         json={"version": action["version"], "decision": "approved"},
     )
+
+
+def test_local_sandbox_model_quotes_exact_input(monkeypatch):
+    from threading import Thread
+
+    from hr_agent.dev_gateways import LocalGateways
+    from hr_agent.evaluation_rules import Evidence, validate_model
+    from hr_agent.model_gateway import EvaluationGateway
+
+    monkeypatch.setenv("HR_AGENT_ALLOW_INSECURE_LOCAL_GATEWAY", "1")
+    monkeypatch.setenv("HTTP_PROXY", "http://192.0.2.10:8080")
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    quote = "合成项目使用 Python。"
+    payload = {"instructions": "Evaluate the evidence", "evidence": [{"id": 7, "excerpt": quote}],
+               "requirements": [{"id": 4}], "dimensions": [{"id": 9}], "responseSchema": {}}
+    with LocalGateways(0, "test-loopback-token") as sandbox:
+        thread = Thread(target=sandbox.serve_forever, daemon=True)
+        thread.start()
+        try:
+            base = f"http://localhost:{sandbox.server_port}"
+            for provider, url in (("gateway", base + "/model"), ("openai_compatible", base)):
+                adapter = EvaluationGateway(url, "test-loopback-token", "sandbox-v1", provider=provider)
+                result = validate_model(adapter.evaluate(payload), [4], [9], {7: Evidence(
+                    id=7, field="skills", excerpt=quote, source="resume",
+                )})
+                assert result.dimensions[0].citations[0].quote == quote
+        finally:
+            sandbox.shutdown()
+            thread.join()
+
+
+def test_local_sandbox_deadline_reconciliation_signed_reply_and_takeover(mail_app, monkeypatch):
+    from threading import Thread
+    from urllib.error import HTTPError
+
+    import psycopg
+    from fastapi.testclient import TestClient
+
+    from hr_agent.api import create_app
+    from hr_agent.dev_gateways import LocalGateways, send_reply
+    from hr_agent.jobs import JobService
+    from hr_agent.mail_gateway import build_mail_gateway
+    from test_browser_workbench import serve
+
+    monkeypatch.setenv("HR_AGENT_ALLOW_INSECURE_LOCAL_GATEWAY", "1")
+    intake, _, _, _, codec, actor, token, org, application, account, question, _, secret, service = mail_app
+    root = f"/api/v1/organizations/{org}"
+    headers = {"Authorization": f"Bearer {token}"}
+    with LocalGateways(0, "test-loopback-token", send_outcome="unknown") as sandbox:
+        worker = Thread(target=sandbox.serve_forever, daemon=True)
+        worker.start()
+        try:
+            service.provider = build_mail_gateway(f"http://127.0.0.1:{sandbox.server_port}", "test-loopback-token")
+            app = create_app(intake, codec, communications=service, jobs=JobService(intake, codec))
+            with serve(app) as app_url, TestClient(app) as client:
+                thread, action = draft_and_approve(client, root, headers, application, account, question)
+                service.tick(org)
+                assert not sandbox.deliveries
+                approved = approve(client, root, headers, action)
+                assert approved.status_code == 201
+                task = int(approved.json()["taskId"])
+                service.tick(org)
+                assert service.task(actor, task)["errorCode"] == "provider_outcome_unknown"
+                with psycopg.connect(os.environ["HR_AGENT_TEST_DSN"]) as conn:
+                    conn.execute("UPDATE recruitment.agent_tasks SET retry_after=now() WHERE (org_id,id)=(%s,%s)",
+                                 (org, task))
+                service.tick(org)
+                recovered = service.task(actor, task)
+                assert [step["operation"] for step in recovered["steps"]] == ["send", "reconcile"]
+                assert recovered["status"] == "succeeded"
+                receipt = recovered["steps"][-1]["outputRef"]
+                reply = {"orgId": str(org), "accountKey": "inbox", "messageId": "fixture-http-reply",
+                         "inReplyTo": receipt, "body": "Synthetic reply about Python."}
+                with pytest.raises(HTTPError) as invalid:
+                    send_reply(app_url, "fixture", reply, b"fixture-wrong-secret-" * 2)
+                assert invalid.value.code == 401
+                assert send_reply(app_url, "fixture", reply, secret) == 202
+                assert send_reply(app_url, "fixture", reply, secret) == 202
+                messages = client.get(f"{root}/threads/{thread}/messages", headers=headers).json()["items"]
+                assert [item["direction"] for item in messages] == ["inbound", "outbound"]
+                followup = client.post(f"{root}/threads/{thread}/outbound-actions", headers={
+                    **headers, "Idempotency-Key": "followup",
+                }, json={"recipient": "fixture@example.invalid", "body": "Synthetic follow-up.", "mode": "standard_follow_up"})
+                assert followup.status_code == 201, followup.json()
+                response = client.post(f"{root}/outbound-actions/{followup.json()['id']}/approvals", headers={
+                    **headers, "Idempotency-Key": "approve-followup",
+                }, json={"version": 1, "decision": "approved"})
+                assert response.status_code == 201, response.json()
+                assert client.post(f"{root}/threads/{thread}/takeovers", headers={
+                    **headers, "Idempotency-Key": "takeover",
+                }, json={"expectedVersion": 1, "reason": "Local takeover"}).status_code == 201
+                service.tick(org)
+                assert service.task(actor, int(response.json()["taskId"]))["status"] == "paused"
+                assert len(sandbox.deliveries) == 1
+        finally:
+            sandbox.shutdown()
+            worker.join()
 
 
 def test_crash_after_claim_only_reconciles_and_webhook_replays_once(mail_app):

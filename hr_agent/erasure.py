@@ -5,6 +5,7 @@ import json
 import os
 import re
 import stat
+from datetime import datetime, timedelta, timezone
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from .ingest import IntakeError, fingerprint
+from .retention import deadline_view, retention_days
 
 OBJECT_ID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 OBJECT_PATTERNS = {
@@ -33,6 +35,7 @@ def present(row):
     return {"id": str(row["id"]), "candidateId": str(row["candidate_id"]) if row["candidate_id"] else None,
             "status": row["status"], "requestedAt": row["requested_at"].isoformat(),
             "completedAt": row["completed_at"].isoformat() if row["completed_at"] else None,
+            **deadline_view(row["requested_at"], row["status"], retention_days()),
             "resultSummary": row["result_summary"] if row["status"] == "completed" else None}
 
 
@@ -115,7 +118,7 @@ def update_rows(conn, table, assignment, predicate, args):
 
 
 class ErasureExecutor:
-    def __init__(self, dsn, object_dir, *, min_age_seconds):
+    def __init__(self, dsn, object_dir, *, min_age_seconds=0):
         if min_age_seconds < 0:
             raise ValueError("minimum age must be nonnegative")
         self.dsn = dsn
@@ -124,7 +127,8 @@ class ErasureExecutor:
             raise CleanupError("object_store_unavailable")
         self.min_age_seconds = min_age_seconds
 
-    def execute(self, org_id, request_id):
+    @contextmanager
+    def operator(self):
         with psycopg.connect(self.dsn, autocommit=True, row_factory=dict_row) as conn:
             allowed = conn.execute(
                 """SELECT NOT rolsuper AND NOT rolbypassrls
@@ -134,6 +138,31 @@ class ErasureExecutor:
             ).fetchone()
             if not allowed or not allowed["allowed"]:
                 raise CleanupError("erasure_operator_required")
+            yield conn
+
+    def unlinked_models(self):
+        """List aged files with no database ownership for operator review only."""
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=retention_days())).timestamp()
+        keys = []
+        with self.operator() as conn:
+            for path in self.root.glob("*.evaluation.json"):
+                if not OBJECT_PATTERNS["modelOutputs"].fullmatch(path.name):
+                    continue
+                try:
+                    info = path.lstat()
+                except FileNotFoundError:
+                    continue
+                if stat.S_ISREG(info.st_mode) and info.st_mtime <= cutoff:
+                    keys.append(path.name)
+            result = []
+            for offset in range(0, len(keys), 500):
+                result.extend(row["key"] for row in conn.execute(
+                    "SELECT recruitment.unlinked_model_artifacts(%s::text[]) AS key", (keys[offset:offset + 500],),
+                ).fetchall())
+        return sorted(result)
+
+    def execute(self, org_id, request_id, *, provider_notified=False):
+        with self.operator() as conn:
             conn.execute("SELECT pg_advisory_lock(hashtextextended(%s,0))", (f"erasure:{org_id}",))
             with tenant_transaction(conn, org_id):
                 row, candidates, applications = self.freeze(conn, org_id, request_id)
@@ -152,7 +181,8 @@ class ErasureExecutor:
             with tenant_transaction(conn, org_id):
                 conn.execute("SELECT set_config('hr_agent.erasure_request_id',%s,true)", (str(request_id),))
                 redacted = self.redact(conn, org_id, candidates, applications)
-                summary = {"objects": objects, "stoppedWork": work, "database": redacted}
+                summary = {"objects": objects, "stoppedWork": work, "database": redacted,
+                           "providerCopies": {"notice": "notified" if provider_notified else "not_notified"}}
                 conn.execute(
                     """UPDATE recruitment.data_erasure_requests SET status='completed', completed_at=now(),
                        result_summary=%s, object_manifest=NULL, reason='erased' WHERE (org_id,id)=(%s,%s)""",
@@ -169,7 +199,7 @@ class ErasureExecutor:
                FROM recruitment.data_erasure_requests WHERE (org_id,id)=(%s,%s) FOR UPDATE""",
             (self.min_age_seconds, org_id, request_id),
         ).fetchone()
-        if not row or not row["job_id"] or not row["requested_by"]:
+        if not row or not row["requested_by"]:
             raise CleanupError("erasure_request_not_found")
         if row["status"] == "completed":
             return row, [], []
@@ -177,6 +207,13 @@ class ErasureExecutor:
             raise CleanupError("invalid_erasure_transition")
         if row["status"] == "pending" and not row["eligible"]:
             raise CleanupError("erasure_retention_pending")
+        if row["status"] == "pending" and row["job_id"] is None:
+            eligible = conn.execute(
+                """SELECT recruitment.retention_candidate_since(%s,%s) <= now()-make_interval(secs=>%s*86400.0)
+                   AS due""", (org_id, row["candidate_id"], retention_days()),
+            ).fetchone()["due"]
+            if not eligible:
+                raise CleanupError("retention_candidate_ineligible")
         candidates = [item["id"] for item in conn.execute(
             """WITH RECURSIVE family AS (
                  SELECT id,canonical_candidate_id FROM recruitment.candidates WHERE (org_id,id)=(%s,%s)
@@ -238,6 +275,12 @@ class ErasureExecutor:
                  ON (r.org_id,r.id)=(f.org_id,f.resume_id)
                WHERE r.org_id=%s AND r.candidate_id=ANY(%s) AND f.digest<>'erased'""", (org_id, candidates),
         ).fetchall())
+        # Exclusive form batches can also contain uploaded files with no resume link.
+        manifest["originals"].update(f"{row['object_key']}.original" for row in conn.execute(
+            """SELECT object_key FROM recruitment.intake_files WHERE org_id=%s AND resume_id IS NULL
+                 AND digest IS NOT NULL AND digest<>'erased' AND batch_id=ANY(%s)""",
+            (org_id, self.form_batches(conn, org_id, candidates, shared=False)),
+        ).fetchall())
         for row in conn.execute(
             """SELECT output_object_key,artifact_leases FROM recruitment.evaluation_runs
                WHERE org_id=%s AND application_id=ANY(%s)""", (org_id, applications),
@@ -260,6 +303,19 @@ class ErasureExecutor:
                    AND m.body_object_key<>'erased'""", (org_id, applications),
         ).fetchall())
         return manifest
+
+    @staticmethod
+    def form_batches(conn, org_id, candidates, *, shared):
+        rows = conn.execute(
+            """SELECT b.id FROM recruitment.intake_batches b
+               JOIN recruitment.intake_files f ON (b.org_id,b.id)=(f.org_id,f.batch_id)
+               LEFT JOIN recruitment.resumes r ON (f.org_id,f.resume_id)=(r.org_id,r.id)
+               WHERE b.org_id=%s AND b.channel='form'
+               GROUP BY b.id HAVING bool_or(r.candidate_id=ANY(%s))
+                 AND coalesce(bool_or(r.candidate_id<>ALL(%s)),false)=%s""",
+            (org_id, candidates, candidates, shared),
+        ).fetchall()
+        return [row["id"] for row in rows]
 
     def remove_files(self, manifest):
         if any(not OBJECT_PATTERNS[category].fullmatch(key) for category, keys in manifest.items() for key in keys):
@@ -297,20 +353,13 @@ class ErasureExecutor:
         resumes = "SELECT id FROM recruitment.resumes WHERE " + by_candidate
         linked_files = "org_id=%s AND resume_id IN (" + resumes + ")"
         file_args = (org_id, *candidate_args)
-        # Form batches are one submitter scope. A mixed candidate batch needs separate policy review.
-        batches = "SELECT batch_id FROM recruitment.intake_files WHERE " + linked_files
-        scope = "b.org_id=%s AND b.channel='form' AND b.id IN (" + batches + ")"
-        other_files = "SELECT 1 FROM recruitment.intake_files f WHERE (f.org_id,f.batch_id)=(b.org_id,b.id) " \
-                      "AND f.resume_id IS NOT NULL AND f.resume_id NOT IN (" + resumes + ")"
-        batch_args = (org_id, *file_args, *candidate_args)
-        counts["sharedFormBatchesRetained"] = conn.execute(
-            "SELECT count(*) AS total FROM recruitment.intake_batches b WHERE " + scope + " AND EXISTS (" + other_files + ")",
-            batch_args,
-        ).fetchone()["total"]
-        counts["formBatchesRedacted"] = conn.execute(
-            "UPDATE recruitment.intake_batches b SET actor_subject='erased:' || b.id, contact=NULL WHERE "
-            + scope + " AND NOT EXISTS (" + other_files + ")", batch_args,
-        ).rowcount
+        exclusive_forms = ErasureExecutor.form_batches(conn, org_id, candidates, shared=False)
+        counts["sharedFormBatchesRetained"] = len(ErasureExecutor.form_batches(conn, org_id, candidates, shared=True))
+        counts["formBatchesRedacted"] = update_rows(conn, "intake_batches", "actor_subject='erased:' || id,contact=NULL",
+                                                    "org_id=%s AND id=ANY(%s)", (org_id, exclusive_forms))
+        counts["unlinkedFormFiles"] = update_rows(conn, "intake_files", "filename='erased',digest='erased'",
+                                                 "org_id=%s AND resume_id IS NULL AND digest IS NOT NULL AND batch_id=ANY(%s)",
+                                                 (org_id, exclusive_forms))
         counts["intakeFiles"] = update_rows(conn, "intake_files", "filename='erased',digest='erased'", linked_files, file_args)
         counts["processingRecords"] = update_rows(conn, "candidate_processing_records", "parsed_object_key='erased'",
                                                 linked_files + " AND parsed_object_key IS NOT NULL", file_args)
@@ -349,19 +398,31 @@ class ErasureExecutor:
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--org", type=int, required=True)
-    parser.add_argument("--request", type=int, required=True)
-    parser.add_argument("--min-age-seconds", type=int, default=os.getenv("HR_AGENT_ERASURE_MIN_AGE_SECONDS"))
+    parser.add_argument("--org", type=int)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--request", type=int)
+    mode.add_argument("--inventory-unlinked-models", action="store_true")
+    parser.add_argument("--provider-notified", action="store_true", help="record an independently sent provider notice")
+    parser.add_argument("--min-age-seconds", type=int, default=os.getenv("HR_AGENT_ERASURE_MIN_AGE_SECONDS", "0"))
     args = parser.parse_args(argv)
-    if args.org < 1 or args.request < 1:
+    if args.request is not None and (not args.org or args.org < 1 or args.request < 1):
         parser.error("organization and request IDs must be positive")
-    if args.min_age_seconds is None or args.min_age_seconds < 0:
-        parser.error("set the authorized policy via --min-age-seconds or HR_AGENT_ERASURE_MIN_AGE_SECONDS")
+    if args.min_age_seconds < 0:
+        parser.error("minimum request age must be nonnegative")
+    if args.inventory_unlinked_models and (args.org is not None or args.provider_notified):
+        parser.error("orphan inventory operates on the private object directory, without an organization or notice")
     dsn, root = os.getenv("HR_AGENT_ERASURE_DSN"), os.getenv("HR_AGENT_OBJECT_DIR")
     if not dsn or not root:
         parser.error("set HR_AGENT_ERASURE_DSN and HR_AGENT_OBJECT_DIR")
     try:
-        result = ErasureExecutor(dsn, root, min_age_seconds=args.min_age_seconds).execute(args.org, args.request)
+        executor = ErasureExecutor(dsn, root, min_age_seconds=args.min_age_seconds)
+        if args.inventory_unlinked_models:
+            result = {"unlinkedModelArtifacts": executor.unlinked_models(), "disposition": "manual_review"}
+        else:
+            # Inspect old, unattributed files as part of operator inventory without sharing names in a tenant receipt.
+            unlinked = executor.unlinked_models()
+            result = executor.execute(args.org, args.request, provider_notified=args.provider_notified)
+            result = {**result, "unlinkedModelArtifacts": unlinked}
     except CleanupError as error:
         parser.exit(1, f"Erasure stopped: {error}\n")
     except (OSError, psycopg.Error):

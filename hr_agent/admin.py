@@ -7,6 +7,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from .ingest import IntakeError, fingerprint
+from .retention import deadline_view, retention_days
 
 
 def member_view(row):
@@ -89,6 +90,49 @@ class AdminService:
                    ORDER BY user_id LIMIT %s""", (actor.org_id, cursor, limit + 1),
             ).fetchall()
             return page(rows, limit, member_view, "user_id")
+
+    def retention_candidates(self, actor, cursor, limit):
+        days = retention_days()
+        with self.transaction(actor) as (conn, _):
+            rows = conn.execute(
+                "SELECT * FROM recruitment.admin_retention_candidates(%s,%s,%s,%s,%s)",
+                (actor.subject, actor.org_id, days, cursor, limit + 1),
+            ).fetchall()
+            return page(rows, limit, lambda row: {"candidateId": str(row["id"]),
+                                                  "eligibleAt": row["eligible_at"].isoformat()}, "id")
+
+    def approve_retention(self, actor, candidate_id, key):
+        def queue(conn):
+            request_key = fingerprint({"actor": actor.subject, "retentionKey": key})
+            digest = fingerprint({"candidateId": candidate_id, "source": "retention"})
+            request_id = conn.execute(
+                "SELECT recruitment.admin_retention_request(%s,%s,%s,%s,%s,%s) AS id",
+                (actor.subject, actor.org_id, candidate_id, retention_days(), request_key, digest),
+            ).fetchone()["id"]
+            if request_id is None:
+                raise IntakeError(409, "retention_candidate_ineligible")
+            return str(request_id), None, {"id": str(request_id), "candidateId": str(candidate_id), "status": "pending"}
+
+        return self.command(actor, key, "retention_cleanup_approved", {"candidateId": candidate_id},
+                            "data_erasure_request", queue)
+
+    def erasure_queue(self, actor, cursor, limit):
+        days = retention_days()
+        with self.transaction(actor) as (conn, _):
+            rows = conn.execute(
+                """SELECT id,candidate_id,job_id,status,requested_at,completed_at,result_summary
+                   FROM recruitment.data_erasure_requests WHERE org_id=%s AND id>%s
+                     AND requested_by IS NOT NULL ORDER BY id LIMIT %s""",
+                (actor.org_id, cursor, limit + 1),
+            ).fetchall()
+            return page(rows, limit, lambda row: {
+                "id": str(row["id"]), "candidateId": str(row["candidate_id"]) if row["candidate_id"] else None,
+                "jobId": str(row["job_id"]) if row["job_id"] else None, "status": row["status"],
+                "requestedAt": row["requested_at"].isoformat(),
+                "completedAt": row["completed_at"].isoformat() if row["completed_at"] else None,
+                "resultSummary": row["result_summary"] if row["status"] == "completed" else None,
+                **deadline_view(row["requested_at"], row["status"], days),
+            }, "id")
 
     def upsert_member(self, actor, key, payload):
         org_id = actor.org_id

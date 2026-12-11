@@ -25,6 +25,54 @@ python -m hr_agent.benchmark tests/fixtures/screening-baseline.json
 
 固定数据只覆盖规则和证据验证。实用性试点需使用有授权的 HR 标注样本，对同一批材料分别测人工流程和 Agent 辅助流程的单份简历处理耗时、硬条件判断一致率和缺失误判次数。先建立基线，再由试点团队确认指标和样本规模。
 
+## 本机邮件与模型联调
+
+使用一次性数据库和私有对象目录，完成迁移和角色授权后，运行 `python -m hr_agent.demo --with-mail-account` 创建合成组织和发件账号。沙箱、主服务和 Worker 分别设置以下本机环境变量。Windows PowerShell 用 `$env:名称='值'`，Linux shell 用 `export 名称='值'`。
+
+| 环境变量 | 本机联调用途 |
+| --- | --- |
+| `HR_AGENT_ALLOW_INSECURE_LOCAL_GATEWAY` | 显式设为 `1`，本机 HTTP 仅允许 `127.0.0.1` 或 `localhost` |
+| `HR_AGENT_DEV_GATEWAY_TOKEN` | 沙箱端的随机测试凭证 |
+| `HR_AGENT_MODEL_GATEWAY_TOKEN`、`HR_AGENT_MAIL_GATEWAY_TOKEN` | 本机联调时填同一测试凭证 |
+| `HR_AGENT_MODEL_GATEWAY_URL` | `http://127.0.0.1:8765/model`，保留 `HR_AGENT_MODEL_PROVIDER=gateway` |
+| `HR_AGENT_MODEL_VERSION` | `sandbox-v1` |
+| `HR_AGENT_MAIL_GATEWAY_URL` | `http://127.0.0.1:8765`，保留 `HR_AGENT_MAIL_PROVIDER=gateway` |
+| `HR_AGENT_MAIL_WEBHOOK_SECRET` | 主服务和回复命令共享的随机测试密钥，至少 32 字节 |
+
+```sh
+python -m hr_agent.dev_gateways serve --port 8765 --send-outcome unknown --reconcile-outcome sent
+uvicorn hr_agent.runtime:application --factory --host 127.0.0.1 --port 8000
+python -m hr_agent.runtime --org <组织ID> --agent
+```
+
+用工作台发布岗位并投递合成简历。运行 Worker 后，打开邮件会话并审核固定草稿版本。首次派发模拟供应商接受后断开连接，状态进入「待核对」。等任务的重试时点到达后再次运行 Worker，用同一幂等键查到回执。把该任务 reconcile 步骤的 `outputRef` 填入下方 `inReplyTo`，`accountKey` 填会话发件账号的 `externalKey`。
+
+```json
+{"orgId":"<组织ID>","accountKey":"<发件账号外部键>","messageId":"synthetic-reply-1","inReplyTo":"<outputRef>","body":"这是合成候选人回复。"}
+```
+
+```sh
+python -m hr_agent.dev_gateways reply --app http://127.0.0.1:8000 --provider demo --payload reply.json
+```
+
+回调返回 202 后，重复执行并确认只有一条入站消息。批准新追问后、下一次运行 Worker 前选择人工接管，确认追问任务暂停且没有新派发。用 `--send-outcome sent` 或 `--send-outcome failed` 可演练直接成功或明确失败。使用 `--reconcile-outcome unknown` 可演练查账结果始终不明。
+
+## 试点对比
+
+```sh
+python -m hr_agent.benchmark --pilot-compare tests/fixtures/pilot-comparison-sample.json
+```
+
+每条样本用唯一 `id`，记录同一份材料的 `manualElapsedMs`、`agentElapsedMs`、`manualHard`、`agentHard`、`manualRoute` 和 `agentRoute`。报告给出两组中位耗时、硬条件与分流一致率、把人工标注缺失判成不满足的次数，以及差异样本 ID。合成样例刻意包含一条分歧，仅用于验证报表。真实试点结果及上线门槛由所有者确认。
+
+## 保留期和受控擦除
+
+`HR_AGENT_RETENTION_DAYS` 默认 30，同时用于删除请求截止时间和未进入招聘流程的候选人资料。管理员查看 `GET /api/v1/organizations/{org_id}/admin/privacy/erasure-requests`，`processingStatus=overdue_pending` 表示「逾期待处理」。截止状态按请求时间计算，原状态和审计记录继续保留。
+
+同一管理员 API 下的 `GET /retention-candidates` 列出超过保留期、候选人归并范围内没有申请的记录。管理员通过 `POST /retention-candidates/{candidate_id}/erasure-requests` 提交清理审批，带 `Idempotency-Key`。独立操作员执行 `python -m hr_agent.erasure --org <组织ID> --request <请求ID>`，任务执行前复核待清理资格。运行时不会按保留期自动擦除。
+
+回执区分已脱敏和仍有其他候选人关联的共享表单。能归属候选人执行租约的旧模型文件随请求清理，无归属的超期模型文件由独立操作员盘点，供核实后处理。可用 `python -m hr_agent.erasure --inventory-unlinked-models` 单独盘点。实际通知供应商后，由操作员在执行时传入 `--provider-notified` 记录通知事实，回执只显示已通知或未通知。
+
 ## 人工验收与阻断
 
 1. 运行当前提交的 CI，确认迁移、事务竞争、证据测试和固定基线全部成功。

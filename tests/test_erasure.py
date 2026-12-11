@@ -1,4 +1,5 @@
 import os
+import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -26,6 +27,73 @@ def test_object_inventory_validation_refuses_unsafe_paths(tmp_path):
     with pytest.raises(CleanupError, match="invalid_erasure_object_key"):
         executor.remove_files({"originals": {original.name}, "parsed": {"../outside.parsed.json"}})
     assert original.read_bytes() == b"test"
+
+
+def test_retention_admin_queue_and_operator_cleanup(mail_app, monkeypatch):
+    from hr_agent.admin import AdminService
+
+    monkeypatch.delenv("HR_AGENT_RETENTION_DAYS", raising=False)
+    intake, _, _, _, codec, actor, token, org, application, *_ = mail_app
+    database = os.environ["HR_AGENT_TEST_DSN"]
+    admin_subject = "retention-" + uuid4().hex
+    roles = {"admin": "rt_admin_" + uuid4().hex, "erasure": "rt_erasure_" + uuid4().hex}
+    directory = Path(__file__).resolve().parents[1] / "database" / "roles"
+    with psycopg.connect(database) as conn:
+        for name, filename in (("admin", "admin_runtime.sql"), ("erasure", "erasure_operator.sql")):
+            conn.execute(sql.SQL("CREATE ROLE {} NOLOGIN").format(sql.Identifier(roles[name])))
+            conn.execute((directory / filename).read_text(encoding="utf-8").replace(
+                f':"{name}_role"', sql.Identifier(roles[name]).as_string(conn),
+            ))
+        admin_id, = conn.execute("INSERT INTO recruitment.users(subject_id) VALUES (%s) RETURNING id",
+                                 (admin_subject,)).fetchone()
+        conn.execute("INSERT INTO recruitment.org_memberships VALUES (%s,%s,'admin',true)", (org, admin_id))
+        eligible, = conn.execute("INSERT INTO recruitment.candidates(org_id,display_name,created_at) "
+                                 "VALUES (%s,'Synthetic',now()-interval '31 days') RETURNING id", (org,)).fetchone()
+        recent, = conn.execute("INSERT INTO recruitment.candidates(org_id,created_at) "
+                               "VALUES (%s,now()-interval '29 days') RETURNING id", (org,)).fetchone()
+        job, linked = conn.execute("SELECT job_id,candidate_id FROM recruitment.applications WHERE (org_id,id)=(%s,%s)",
+                                   (org, application)).fetchone()
+        conn.execute("UPDATE recruitment.candidates SET created_at=now()-interval '60 days' WHERE (org_id,id)=(%s,%s)",
+                     (org, linked))
+    erasure = ErasureService(intake)
+    existing = erasure.create_request(actor, job, linked, "retention-sla", "Synthetic candidate request")
+    with psycopg.connect(database) as conn:
+        conn.execute("UPDATE recruitment.data_erasure_requests SET requested_at=now()-interval '31 days' "
+                     "WHERE (org_id,id)=(%s,%s)", (org, int(existing["id"])))
+    admin = AdminService(make_conninfo(database, options=f"-c role={roles['admin']}"))
+    executor = ErasureExecutor(make_conninfo(database, options=f"-c role={roles['erasure']}"), intake.root)
+    path = f"/api/v1/organizations/{org}/admin/privacy"
+    identity = {"Authorization": "Bearer " + codec.issue(kind="admin", subject=admin_subject, org_id=org)}
+    with TestClient(create_app(intake, codec, erasure=erasure, admin=admin)) as client:
+        assert client.get(path + "/retention-candidates", headers={"Authorization": "Bearer " + token}).status_code == 404
+        assert client.get(path.replace(f"/{org}/", f"/{org + 100000}/") + "/retention-candidates",
+                          headers=identity).status_code == 404
+        listed = client.get(path + "/retention-candidates", headers=identity).json()["items"]
+        assert [item["candidateId"] for item in listed] == [str(eligible)]
+        monkeypatch.setenv("HR_AGENT_RETENTION_DAYS", "28")
+        assert {item["candidateId"] for item in client.get(path + "/retention-candidates", headers=identity).json()["items"]
+                } == {str(eligible), str(recent)}
+        monkeypatch.delenv("HR_AGENT_RETENTION_DAYS")
+        overdue = client.get(path + "/erasure-requests", headers=identity).json()["items"][0]
+        assert overdue["deadlineOverdue"] is True and overdue["status"] == "pending" and overdue["dueAt"]
+        assert overdue["processingStatus"] == "overdue_pending"
+        url = path + f"/retention-candidates/{eligible}/erasure-requests"
+        headers = {**identity, "Idempotency-Key": "retention-approve"}
+        queued = client.post(url, headers=headers)
+        assert queued.status_code == 201
+        assert client.post(url, headers=headers).json() == queued.json()
+        assert client.get(path + "/retention-candidates", headers=identity).json()["items"] == []
+        orphan = intake.root / f"{uuid4()}.repair.evaluation.json"
+        orphan.write_text('{"synthetic": true}', encoding="utf-8")
+        old = time.time() - 31 * 86400
+        os.utime(orphan, (old, old))
+        assert executor.unlinked_models() == [orphan.name]
+        assert executor.execute(org, int(queued.json()["id"]), provider_notified=True)["providerCopies"] == {
+            "notice": "notified",
+        }
+        assert orphan.is_file()
+        completed = client.get(path + "/erasure-requests", headers=identity).json()["items"][-1]
+        assert completed["status"] == "completed" and completed["resultSummary"]["database"]["candidateNames"] == 1
 
 
 def test_at12_erasure_applies_to_candidate_artifacts_and_preserves_history(mail_app, monkeypatch):
@@ -72,6 +140,15 @@ def test_at12_erasure_applies_to_candidate_artifacts_and_preserves_history(mail_
         intake.process_batch(org, int(duplicate.json()["id"]))
         candidate = next(item for item in review.applications(actor, job)["items"] if item["displayName"] == "Private Candidate")
         application, candidate_id = int(candidate["id"]), int(candidate["candidateId"])
+        sibling_key = uuid4()
+        (intake.root / f"{sibling_key}.original").write_bytes(b"synthetic extra form file")
+        with psycopg.connect(admin_dsn) as conn:
+            conn.execute(
+                """INSERT INTO recruitment.intake_files(org_id,batch_id,job_id,filename,media_type,size_bytes,object_key,digest,status)
+                   VALUES (%s,%s,%s,'extra.docx','application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                           25,%s,'synthetic-digest','uploaded')""",
+                (org, int(submission.json()["id"]), job, sibling_key),
+            )
         run_id = int(evaluation.create(actor, application, 1, candidate["version"], "before-erasure")["runId"])
         evaluation.process(org, run_id)
         before = evaluation.get(actor, application, run_id)
@@ -138,13 +215,15 @@ def test_at12_erasure_applies_to_candidate_artifacts_and_preserves_history(mail_
         assert all(path.is_file() for path in target_files)
         summary = executor.execute(org, request_id)
         assert summary["objects"] == {
-            "originals": {"inventoried": 2, "deleted": 2, "missing": 0},
+            "originals": {"inventoried": 3, "deleted": 3, "missing": 0},
             "parsed": {"inventoried": 1, "deleted": 1, "missing": 0},
             "modelOutputs": {"inventoried": 2, "deleted": 2, "missing": 0},
             "mail": {"inventoried": 1, "deleted": 1, "missing": 0},
         }
         print("Erasure result summary:", summary)
         assert summary["database"]["identityKeysDeleted"] == 1
+        assert summary["database"]["unlinkedFormFiles"] == 1
+        assert summary["providerCopies"]["notice"] == "not_notified"
         assert summary["stoppedWork"]["draftsCancelled"] == summary["stoppedWork"]["tasksCancelled"] == 1
         assert executor.execute(org, request_id) == summary
         receipt = client.get(receipt_path, headers=auth).json()

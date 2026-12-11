@@ -253,6 +253,10 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path):
             evidence.click()
             drawer = desktop.get_by_role("complementary", name="证据原文")
             expect(drawer.get_by_role("blockquote")).to_have_text("Python")
+            expect(drawer.get_by_text("来源 · resume")).to_be_visible()
+            expect(drawer.get_by_text("可信度 · source_text")).to_be_visible()
+            expect(drawer.get_by_text(re.compile(r"^定位 · "))).to_be_visible()
+            expect(desktop.get_by_text(re.compile(r"^评估器版本 · "))).to_be_visible()
             expect(desktop.get_by_text("2/2 维度有据")).to_be_visible()
             desktop.keyboard.press("Escape")
             expect(drawer).to_be_hidden()
@@ -278,8 +282,20 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path):
             desktop.get_by_label("首次联系正文").fill("您好，请问您方便讨论岗位安排吗？")
             desktop.get_by_role("button", name="保存修订草稿").click()
             desktop.get_by_role("button", name="批准此版本").click()
+
+            def task_diagnostics(route):
+                response = route.fetch()
+                task = response.json()
+                task["errorCode"] = "fixture_task_error"
+                task["steps"] = [{"key": "fixture_step", "attempt": 1, "operation": "dispatch",
+                                  "status": "failed", "errorCode": "fixture_step_error"}]
+                route.fulfill(response=response, json=task)
+
+            desktop.route("**/tasks/*", task_diagnostics, times=1)
             desktop.get_by_role("button", name="查询任务状态").click()
             expect(desktop.get_by_text(re.compile(r"^任务 \d+ · 排队中$"))).to_be_visible()
+            expect(desktop.get_by_text("任务错误 · fixture_task_error")).to_be_visible()
+            expect(desktop.get_by_text(re.compile(r"^dispatch · 第 1 次 .*fixture_step_error$"))).to_be_visible()
             expect(desktop.get_by_role("button", name="恢复", exact=True)).to_be_disabled()
             expect(desktop.get_by_text(re.compile(r"^最近状态变更 · .+"))).to_be_visible()
             desktop.get_by_role("button", name="暂停", exact=True).click()
@@ -318,9 +334,20 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path):
             desktop.get_by_text("操作审计记录", exact=True).click()
             expect(desktop.get_by_role("columnheader", name="操作者")).to_be_visible()
             expect(desktop.get_by_text("岗位已招满", exact=True)).to_be_visible()
+            expect(desktop.get_by_text(re.compile(r"· job #\d+$")).first).to_be_visible()
             expect(desktop.get_by_text(literal, exact=True)).to_be_visible()
             mobile_hr.get_by_text("操作审计记录", exact=True).click()
             expect(mobile_hr.get_by_text("进入人工面试", exact=True)).to_be_visible()
+
+            def evaluation_diagnostics(route):
+                response = route.fetch()
+                result = response.json()
+                result.update(status="failed", errorCode="fixture_evaluation_error")
+                route.fulfill(response=response, json=result)
+
+            mobile_hr.route(f"**/evaluations/{run_id}", evaluation_diagnostics, times=1)
+            mobile_hr.get_by_role("button", name="刷新", exact=True).click()
+            expect(mobile_hr.get_by_text("评估错误 · fixture_evaluation_error")).to_be_visible()
             assert mobile_hr.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
             assert desktop.locator('img[src="/not-an-asset"]').count() == 0
             assert desktop.evaluate("document.documentElement.scrollWidth <= innerWidth")

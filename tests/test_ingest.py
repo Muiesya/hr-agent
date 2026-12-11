@@ -28,6 +28,18 @@ def test_docx_retains_locations_and_marks_fields_missing():
     assert "work" in parsed.missing_fields
 
 
+def test_section_contacts_are_evidence_without_becoming_identity_keys():
+    lines = ["Email: owner@example.invalid", "Experience", "Maintained ops@example.invalid",
+             "Projects", "Order archive 123456789012", "Skills", "Support via team@example.invalid"]
+    parsed = parse_resume(make_docx(lines), DOCX)
+    assert [item.value for item in parsed.fields["email"]] == [lines[0].split(": ")[1]]
+    assert parsed.fields["phone"] == []
+    for field, index in (("work", 2), ("projects", 4), ("skills", 6)):
+        item, = parsed.fields[field]
+        assert item.value == lines[index]
+        assert item.location == {"paragraph": index + 1, "start": 0, "end": len(lines[index])}
+
+
 def make_pdf(*streams):
     import pypdf
     from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject

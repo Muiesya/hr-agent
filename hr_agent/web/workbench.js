@@ -322,6 +322,8 @@ function renderEvaluation(state) {
   byId("save-decision").hidden = byId("decision-form").hidden;
   byId("decision-form").elements.reviewId.replaceChildren(...reviews.map((item) =>
     option((reviewNames[item.decision] || "复核") + " · " + item.reason, item.id)));
+  if (evaluation?.evaluatorVersion) panel.append(node("p", "评估器版本 · " + evaluation.evaluatorVersion, "secondary"));
+  if (evaluation?.errorCode) panel.append(node("p", "评估错误 · " + evaluation.errorCode));
   if (!evaluation || evaluation.status !== "complete") {
     panel.append(node("p", evaluation ? "评估" + (statuses[evaluation.status] || "状态待确认") + "。" : "此申请尚无评估记录。"));
     return;
@@ -406,6 +408,9 @@ async function revealEvidence(state, id, trigger) {
   if (state !== candidate || !trigger.isConnected || stamp !== evidenceRequest) return;
   const quote = node("div", undefined, "evidence-quote");
   quote.append(node("blockquote", result.excerpt));
+  if (result.sourceType) quote.append(node("p", "来源 · " + result.sourceType));
+  if (result.confidence) quote.append(node("p", "可信度 · " + result.confidence));
+  if (result.locator) quote.append(node("p", "定位 · " + JSON.stringify(result.locator)));
   if (result.responseRound) quote.append(node("p", "问题 " + result.questionId + " · 回答第 " + result.responseRound + " 轮"));
   if (result.sourceUrl) {
     quote.append(action("下载原始简历", async () => {
@@ -490,7 +495,8 @@ async function loadAudit(work, cursor) {
     time.dateTime = entry.occurredAt;
     for (const [label, value] of [
       ["时间", time], ["操作者", entry.actorId ? String(entry.actorId) : "系统"],
-      ["动作", auditNames[entry.action] || "其他操作"],
+      ["动作", (auditNames[entry.action] || "其他操作") +
+        (entry.objectType ? " · " + entry.objectType + (entry.objectId ? " #" + entry.objectId : "") : "")],
       ["理由", Object.hasOwn(auditReasons, entry.reason) ? auditReasons[entry.reason] : entry.reason || "无备注"],
     ]) {
       const cell = node("td");
@@ -591,7 +597,17 @@ function taskPanel(state, taskId) {
       button.setAttribute("aria-disabled", String(button.disabled));
       controls.append(button);
     }
-    details.replaceChildren(summary, timestamp, controls);
+    details.replaceChildren(summary, timestamp);
+    if (task.errorCode) details.append(node("p", "任务错误 · " + task.errorCode));
+    if (task.steps?.length) {
+      const steps = node("ul");
+      for (const step of task.steps) {
+        steps.append(node("li", (step.operation || step.key) + " · 第 " + step.attempt + " 次 · " +
+          (statuses[step.status] || step.status) + (step.errorCode ? " · " + step.errorCode : "")));
+      }
+      details.append(steps);
+    }
+    details.append(controls);
   };
   section.append(action("查询任务状态", load), details);
   return section;
@@ -751,7 +767,7 @@ function jobPayload(values, prior) {
     const reject = lines(read(row, "reject"));
     if (!description && !accept.length && !reject.length) continue;
     if (!description) throw Error("请填写硬性技能描述。");
-    if (!accept.length && (row.dataset.existing !== "yes" || reject.length || read(row, "matchMode") === "token")) {
+    if (!accept.length && (row.dataset.existing !== "yes" || reject.length || read(row, "matchMode") !== "exact")) {
       accept.push(description);
     }
     if (accept.length > 20 || reject.length > 20 || [...accept, ...reject].some((item) => item.length > 500)) {

@@ -70,6 +70,8 @@
 
 清理作用于组织内该候选人及其归并档案的关联资料。开始清理后停止新评估及未派发的外联，证据详情和下载返回 `410 evidence_unavailable`。已经交付供应商的请求无法由清理器撤回，回执记录这类动作数量。历史分数、审批和审计事件主体保留，涉及申请的审计文本、模型说明与证据摘录会脱敏。同批表单关联其他候选人时保留共享表单数据，并在回执中单列计数。旧版未登记且已失去关联的模型文件，以及供应商侧副本，需要按企业保留政策单独处理。
 
+已授权管理员可用 `GET /organizations/{orgId}/admin/privacy/retention-candidates` 读取分页清单。每项返回 `candidateId`、`eligibleAt` 和 `source`（`no_application` 或 `terminal_application`）；终态包括最新决定为 `close` 的未通过申请或已撤回申请。必须由管理员明确提交清理请求，再由独立操作员执行。
+
 ## 投递及入站
 
 | 操作 ID | 方法与路径（相对 /api/v1） | 输入 | 成功结果 |
@@ -86,16 +88,16 @@
 
 | DTO | 字段和约束 |
 | --- | --- |
-| Job / JobVersion | Job 给出 id、status、currentVersion、draftVersion。版本给出 version、publicationStatus、title、jd、openings、salaryRange、requirements、dimensions。要求含 id、kind（required/preferred/bonus）、description、keyEvidence。维度含 id、name、rubric、weight |
+| Job / JobVersion | Job 给出 id、status、currentVersion、draftVersion。版本给出 version、publicationStatus、title、jd、openings、salaryRange、requirements、dimensions。要求含 id、kind（required/preferred/bonus）、description、keyEvidence，确定性硬条件还含 accept、reject、fields 和可选 matchMode（exact、token、context，缺省 exact）。维度含 id、name、rubric、weight |
 | FileDeclaration / UploadedFile | FileDeclaration 逐项给 filename、mediaType、sizeBytes。UploadedFile 给 fileId、contentDigest。文件 ID 由上传会话发放。初版接收 PDF 与 DOCX，其他 Word 格式需经解析器验证后开放 |
 | UploadSession / IntakeReceipt | UploadSession 给 id、expiresAt、uploads，每项含 fileId、uploadUrl、requiredHeaders。IntakeReceipt 给 id、status，HR 可见文件级 fileId、status、applicationId?、errorCode? |
 | CandidateCard / Application | 档案给 candidateId、displayName、authorizedResumeIds。申请给 id、jobId、candidateId、version、status、activeRoute、currentRunId? |
-| Evaluation / Evidence | Evaluation 给 runId、jobVersion、status、evaluatorVersion、requirements（id、result、reason、evidenceIds）、dimensions（id、status、score、rationale、limitations、evidenceIds）。Evidence 给 id、sourceType、sourceVersion、locator、excerpt、questionId?、responseRound?。分数为 0 到 100 或未知时为 null |
+| Evaluation / Evidence | Evaluation 给 runId、jobVersion、status、evaluatorVersion、errorCode?、requirements（id、result、reason、evidenceIds）、dimensions（id、status、score、rationale、limitations、evidenceIds）。Evidence 给 id、sourceType、sourceVersion、confidence、locator、excerpt、questionId?、responseRound?。分数为 0 到 100 或未知时为 null |
 | RoutingDecision / EvaluationReview | 分流给 decisionId、runId、ruleVersion、route、reason、supersedesId?。复核给 reviewId、runId、reviewerId、decision、reason。scoreRevisions 每项含 scoreId、revisedScore、evidenceId、reason |
 | RecommendationBatch / ApplicationDecision | 批次给 batchId、jobVersion、items、nextCursor，推荐项含 applicationId、runId、rank、evidenceIds、risks、unknowns。推进决定给 decisionId、runId、reviewId、decision（advance/hold/close）、decidedAt |
-| Thread / Message / OutboundAction | Thread 含 id、mode、version。Message 含 id、direction、recordedAt、bodyPreview、verificationRequestId?。OutboundAction 含 id、threadId、version、mode（first_contact/standard_follow_up）、status、approvalId?、receiptState? |
-| Approval / Takeover / Task | Approval 含 id、actionId、version、decision（approved/denied）、decidedAt。Takeover 含 threadId、version、alreadyDispatchedActionIds。Task 含 id、status、version、currentStep、attempt、lastError?、nextAllowedCommands |
-| 其余输出 | MergeReview 含 id、decision、reviewerId。Withdrawal 含 id、applicationId、withdrawnAt。DownloadGrant 含 url、expiresAt。TaskAccepted 含 taskId、statusUrl。AuditEvent 含 id、actor、reason、versionBefore?、versionAfter?、occurredAt |
+| Thread / Message / OutboundAction | Thread 含 id、mode、version。Message 含 id、direction、recordedAt、bodyPreview、verificationRequestId?。OutboundAction 含 id、threadId、version、mode（first_contact/standard_follow_up）、status、recipient、body、approvalId?、approvalDecision?、taskId? |
+| Approval / Takeover / Task | Approval 含 id、actionId、version、decision（approved/denied）、decidedAt。Takeover 含 threadId、version、alreadyDispatchedActionIds。Task 含 id、status、version、lastTransitionAt、kind、errorCode?、steps（key、attempt、operation?、status、errorCode?、outputRef?、durationMs?） |
+| 其余输出 | MergeReview 含 id、decision、reviewerId。Withdrawal 含 id、applicationId、withdrawnAt。DownloadGrant 含 url、expiresAt。TaskAccepted 含 taskId、statusUrl。AuditEvent 含 id、actorId?、objectType、objectId、action、reason、occurredAt |
 
 分流路由为 `hr_review`、`needs_info`、`manual_review`。条件为 `met`、`unmet`、`unknown`、`conflict`。任务为 `queued`、`running`、`paused`、`succeeded`、`failed`、`cancelled`。出站为 `draft`、`dispatching`、`unknown`、`sent`、`failed`、`cancelled`。任务转换命令为 `pause`、`resume`、`cancel`。
 

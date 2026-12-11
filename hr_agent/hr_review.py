@@ -111,13 +111,13 @@ class HRReviewService:
         digest = fingerprint({**payload, "requestId": request_id})
         with self.intake.transaction(org_id) as conn:
             application, reviewer = self.authorized_application(conn, actor, application_id, lock=True)
-            if application["withdrawn_at"]:
-                raise IntakeError(409, "invalid_transition")
             job_id = application["job_id"]
             scope = (org_id, job_id, reviewer, f"verification_status:{application_id}", key)
             saved = self.verification_receipt(conn, scope, digest)
             if saved is not None:
                 return saved
+            if application["withdrawn_at"]:
+                raise IntakeError(409, "invalid_transition")
             request_scope = (org_id, application_id, request_id)
             request = conn.execute(
                 """SELECT status FROM recruitment.verification_requests
@@ -145,13 +145,13 @@ class HRReviewService:
         digest = fingerprint(payload)
         with self.intake.transaction(org_id) as conn:
             application, reviewer = self.authorized_application(conn, actor, application_id, lock=True)
-            if application["withdrawn_at"]:
-                raise IntakeError(409, "invalid_transition")
             job_id = application["job_id"]
             scope = (org_id, job_id, reviewer, f"manual_evidence:{application_id}", key)
             saved = self.verification_receipt(conn, scope, digest)
             if saved is not None:
                 return saved
+            if application["withdrawn_at"]:
+                raise IntakeError(409, "invalid_transition")
             locator = {"source": payload["source"], "verifiedBy": str(reviewer)}
             evidence_id = conn.execute(
                 """INSERT INTO recruitment.evidence_items (org_id,application_id,reviewer_id,locator,excerpt)
@@ -366,8 +366,10 @@ class HRReviewService:
             if application["job_id"] != job_id:
                 raise IntakeError(404, "resource_not_found")
             if application["withdrawn_at"]:
-                if application["withdrawal_key"] != request_key or application["withdrawal_fingerprint"] != digest:
+                if application["withdrawal_key"] != request_key:
                     raise IntakeError(409, "invalid_transition")
+                if application["withdrawal_fingerprint"] != digest:
+                    raise IntakeError(409, "idempotency_conflict")
                 withdrawn = application["withdrawn_at"]
             else:
                 if application["revision"] != payload["expectedVersion"]:

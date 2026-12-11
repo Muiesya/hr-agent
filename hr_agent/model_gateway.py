@@ -11,6 +11,7 @@ from .evaluation_rules import EvaluationError
 
 PROMPT_VERSION = "evidence-bound-v1"
 RULE_VERSION = "literal-hard-condition-v1"
+CONTEXT_RULE_VERSION = "evidence-aware-hard-condition-v2"
 MAX_RESPONSE_BYTES = 512 * 1024
 MODEL_TIMEOUT_SECONDS = 45
 INSTRUCTIONS = (
@@ -25,6 +26,12 @@ REPAIR_HINT = (
     "Include each requested ID exactly once, use null for unscored dimensions, "
     "and quote only exact text from the supplied evidence IDs."
 )
+
+
+def hard_rule_version(configs):
+    if any(config and config.get("matchMode") == "context" for config in configs):
+        return CONTEXT_RULE_VERSION
+    return RULE_VERSION
 
 
 def _reject_non_json_constant(_):

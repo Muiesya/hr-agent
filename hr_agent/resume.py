@@ -177,7 +177,7 @@ def parse_resume(data, media_type):
                     continue
                 start += len(value) - len(body)
                 value = body
-            if extract_contacts(fields, value, location, start):
+            if (section is None or LABEL.match(value)) and extract_contacts(fields, value, location, start):
                 continue
             if section:
                 append_field(fields, section, value, location, start)

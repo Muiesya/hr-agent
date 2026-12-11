@@ -15,7 +15,7 @@ python -m pip install -e ".[test]"
 python -m hr_agent.migrate --role hr_agent_runtime --check-invariants
 ```
 
-迁移连接默认读取 `HR_AGENT_ADMIN_DSN`，也可用 `--dsn` 指定。省略 `--role` 时仅应用迁移和已选择的不变量检查。以下是 `psql` 的原有用法。
+迁移连接默认读取 `HR_AGENT_ADMIN_DSN`，也可用 `--dsn` 指定。`--role` 指定六个运行时阶段的登录角色。`--admin-role` 和 `--erasure-role` 分别指定管理员与独立擦除操作员的登录角色。三个角色须相互独立并提前创建，省略的角色不授权。以下是 `psql` 的原有用法。
 
 ```sh
 python -m pip install -e ".[test]"

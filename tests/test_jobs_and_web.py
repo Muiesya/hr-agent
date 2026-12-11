@@ -78,4 +78,12 @@ def test_create_publish_and_invite_candidate_through_supported_entry_points(prep
                                     "requirements": [token_rule]})
         assert updated.status_code == 201, updated.json()
         assert updated.json()["requirements"][0]["matchMode"] == "token"
+        context_rule = {**token_rule, "matchMode": "context"}
+        contextual = client.post(job_url + "/versions", headers={**auth, "Idempotency-Key": "context-draft"},
+                                 json={**job, "expectedVersion": 2, "requirements": [context_rule]})
+        assert contextual.status_code == 201, contextual.json()
+        assert contextual.json()["requirements"][0]["matchMode"] == "context"
+        same_key = client.post(job_url + "/versions", headers={**auth, "Idempotency-Key": "context-draft"},
+                               json={**job, "expectedVersion": 2, "requirements": [token_rule]})
+        assert same_key.status_code == 409 and same_key.json()["error"]["code"] == "idempotency_conflict"
         assert client.get(public, headers=applicant).json()["title"] == job["title"]

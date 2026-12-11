@@ -95,11 +95,12 @@ class AdminService:
         days = retention_days()
         with self.transaction(actor) as (conn, _):
             rows = conn.execute(
-                "SELECT * FROM recruitment.admin_retention_candidates(%s,%s,%s,%s,%s)",
+                "SELECT * FROM recruitment.admin_retention_candidates_with_source(%s,%s,%s,%s,%s)",
                 (actor.subject, actor.org_id, days, cursor, limit + 1),
             ).fetchall()
             return page(rows, limit, lambda row: {"candidateId": str(row["id"]),
-                                                  "eligibleAt": row["eligible_at"].isoformat()}, "id")
+                                                  "eligibleAt": row["eligible_at"].isoformat(),
+                                                  "source": row["source"]}, "id")
 
     def approve_retention(self, actor, candidate_id, key):
         def queue(conn):

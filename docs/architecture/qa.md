@@ -63,13 +63,13 @@ python -m hr_agent.dev_gateways reply --app http://127.0.0.1:8000 --provider dem
 python -m hr_agent.benchmark --pilot-compare tests/fixtures/pilot-comparison-sample.json
 ```
 
-每条样本用唯一 `id`，记录同一份材料的 `manualElapsedMs`、`agentElapsedMs`、`manualHard`、`agentHard`、`manualRoute` 和 `agentRoute`。报告给出两组中位耗时、硬条件与分流一致率、把人工标注缺失判成不满足的次数，以及差异样本 ID。合成样例刻意包含一条分歧，仅用于验证报表。真实试点结果及上线门槛由所有者确认。
+每条样本用唯一 `id`，记录同一份材料的 `manualElapsedMs`、`agentElapsedMs`、`manualHard`、`agentHard`、`manualRoute` 和 `agentRoute`。报告给出两组中位耗时、硬条件与分流一致率、把人工标注缺失判成不满足的次数，以及差异样本 ID。按人工硬条件标签分层给出分母与一致率，空层一致率为 null。`--strict` 遇到任何标签分歧返回 1。合成样例刻意包含一条分歧，仅用于验证报表。真实试点结果及上线门槛由所有者确认。
 
 ## 保留期和受控擦除
 
-`HR_AGENT_RETENTION_DAYS` 默认 30，同时用于删除请求截止时间和未进入招聘流程的候选人资料。管理员查看 `GET /api/v1/organizations/{org_id}/admin/privacy/erasure-requests`，`processingStatus=overdue_pending` 表示「逾期待处理」。截止状态按请求时间计算，原状态和审计记录继续保留。
+`HR_AGENT_RETENTION_DAYS` 默认 30，同时用于删除请求截止时间和无申请或全部申请均终止的候选人资料。管理员查看 `GET /api/v1/organizations/{org_id}/admin/privacy/erasure-requests`，`processingStatus=overdue_pending` 表示「逾期待处理」。截止状态按请求时间计算，原状态和审计记录继续保留。
 
-同一管理员 API 下的 `GET /retention-candidates` 列出超过保留期、候选人归并范围内没有申请的记录。管理员通过 `POST /retention-candidates/{candidate_id}/erasure-requests` 提交清理审批，带 `Idempotency-Key`。独立操作员执行 `python -m hr_agent.erasure --org <组织ID> --request <请求ID>`，任务执行前复核待清理资格。运行时不会按保留期自动擦除。
+同一管理员 API 下的 `GET /retention-candidates` 列出超过保留期的候选人。无申请时从最近建档或采集时间算起，有申请时覆盖整个归并范围，各申请均须撤回或最新决定为 `close`，从最近一次终止时间算起。待评估、未决策和在途外联等记录不入列。管理员通过 `POST /retention-candidates/{candidate_id}/erasure-requests` 提交清理审批，带 `Idempotency-Key`。独立操作员执行 `python -m hr_agent.erasure --org <组织ID> --request <请求ID>`，任务执行前复核待清理资格。运行时不会按保留期自动擦除。
 
 回执区分已脱敏和仍有其他候选人关联的共享表单。能归属候选人执行租约的旧模型文件随请求清理，无归属的超期模型文件由独立操作员盘点，供核实后处理。可用 `python -m hr_agent.erasure --inventory-unlinked-models` 单独盘点。实际通知供应商后，由操作员在执行时传入 `--provider-notified` 记录通知事实，回执只显示已通知或未通知。
 

@@ -11,7 +11,7 @@ from psycopg.types.json import Jsonb
 from .evaluation_rules import Evidence, EvaluationError, ModelResult, determine_hard, validate_model
 from .ingest import IntakeError, fingerprint
 from .model_gateway import (
-    INSTRUCTIONS, MAX_RESPONSE_BYTES, MODEL_TIMEOUT_SECONDS, PROMPT_VERSION, REPAIR_HINT, RULE_VERSION,
+    INSTRUCTIONS, MAX_RESPONSE_BYTES, MODEL_TIMEOUT_SECONDS, PROMPT_VERSION, REPAIR_HINT, hard_rule_version,
 )
 
 MODEL_FIELDS = ("education", "work", "projects", "skills")
@@ -157,7 +157,8 @@ class EvaluationService:
         captured = self.snapshot_evidence(conn, org_id, application_id)
         snapshot = {
             "revision": application["revision"], "job": published, "modelVersion": self.model.version,
-            "promptVersion": PROMPT_VERSION, "ruleVersion": RULE_VERSION,
+            "promptVersion": PROMPT_VERSION,
+            "ruleVersion": hard_rule_version(rule["rule_config"] for rule in requirements),
             "requirements": requirements, "dimensions": dimensions, "evidence": captured,
         }
         return conn.execute(

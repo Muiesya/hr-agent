@@ -119,6 +119,7 @@ def test_hard_conditions_distinguish_met_unmet_unknown_and_conflict():
     ("C", "C++ / C#", "unknown"), ("C#", "c# / C++", "met"),
     ("Node.js", "Node.js. PostgreSQL", "met"), ("Node", "Node.js", "unknown"),
     ("Python", "Python/PostgreSQL", "met"),
+    ("Python", "熟悉Python、PostgreSQL", "met"), ("Go", "掌握Go语言", "met"),
 ])
 def test_token_hard_rule_matches_only_delimited_terms(term, excerpt, expected):
     cfg = {"accept": [term], "reject": [], "fields": ["skills"], "matchMode": "token"}

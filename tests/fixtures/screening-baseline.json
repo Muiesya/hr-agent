@@ -1,99 +1,1080 @@
 {
-  "datasetVersion": "screening-synthetic-v1",
+  "datasetVersion": "screening-synthetic-v3",
   "rubricVersion": "python-delivery-rubric-v1",
   "modelVersion": "fixture-model-output-v1",
   "cases": [
     {
-      "id": "documented",
-      "evidence": [{"id": 1, "field": "skills", "excerpt": "Python", "source": "resume"}],
-      "hard": "met",
-      "route": "hr_review",
-      "model": {"requirements": [], "dimensions": [{"id": 1, "status": "scored", "score": 80, "rationale": "Evidence shows Python usage", "strengths": "Documented skill", "limitations": "Scope unverified", "citations": [{"id": 1, "quote": "Python"}]}]},
-      "modelValid": true
+      "id": "contradictory",
+      "evidence": [
+        {
+          "id": 1,
+          "field": "skills",
+          "excerpt": "Python",
+          "source": "resume"
+        },
+        {
+          "id": 2,
+          "field": "response",
+          "excerpt": "No Python experience",
+          "source": "response"
+        }
+      ],
+      "hard": "conflict",
+      "route": "manual_review",
+      "model": {
+        "requirements": [],
+        "dimensions": [
+          {
+            "id": 1,
+            "status": "conflict",
+            "score": null,
+            "rationale": "Answer conflicts with resume",
+            "strengths": "",
+            "limitations": "Review required",
+            "citations": [
+              {
+                "id": 1,
+                "quote": "Python"
+              },
+              {
+                "id": 2,
+                "quote": "No Python experience"
+              }
+            ]
+          }
+        ]
+      },
+      "modelValid": true,
+      "rule_config": {
+        "matchMode": "context",
+        "accept": [
+          "Python"
+        ],
+        "reject": [
+          "No Python experience"
+        ],
+        "fields": [
+          "skills",
+          "work",
+          "projects",
+          "response",
+          "verified"
+        ]
+      }
     },
     {
-      "id": "known-missing",
-      "evidence": [{"id": 1, "field": "skills", "excerpt": "SQL", "source": "resume"}],
-      "hard": "unknown",
-      "route": "needs_info",
-      "model": {"requirements": [], "dimensions": [{"id": 1, "status": "unknown", "score": null, "rationale": "Evidence unavailable", "strengths": "", "limitations": "", "citations": []}]},
-      "modelValid": true
+      "id": "cross-source-conflict",
+      "evidence": [
+        {
+          "id": 1,
+          "field": "skills",
+          "excerpt": "Python / Pandas / Docker",
+          "source": "resume"
+        },
+        {
+          "id": 2,
+          "field": "response",
+          "excerpt": "我没有用过 Python",
+          "source": "response"
+        }
+      ],
+      "hard": "conflict",
+      "route": "manual_review",
+      "model": {
+        "requirements": [],
+        "dimensions": [
+          {
+            "id": 1,
+            "status": "conflict",
+            "score": null,
+            "rationale": "Positive and negative evidence conflict",
+            "strengths": "",
+            "limitations": "Manual review required",
+            "citations": [
+              {
+                "id": 1,
+                "quote": "Python / Pandas / Docker"
+              },
+              {
+                "id": 2,
+                "quote": "我没有用过 Python"
+              }
+            ]
+          }
+        ]
+      },
+      "modelValid": true,
+      "rule_config": {
+        "matchMode": "context",
+        "accept": [
+          "Python"
+        ],
+        "reject": [
+          "No Python experience"
+        ],
+        "fields": [
+          "skills",
+          "work",
+          "projects",
+          "response",
+          "verified"
+        ]
+      }
+    },
+    {
+      "id": "documented",
+      "evidence": [
+        {
+          "id": 1,
+          "field": "skills",
+          "excerpt": "Python",
+          "source": "resume"
+        }
+      ],
+      "hard": "met",
+      "route": "hr_review",
+      "model": {
+        "requirements": [],
+        "dimensions": [
+          {
+            "id": 1,
+            "status": "scored",
+            "score": 80,
+            "rationale": "Evidence shows Python usage",
+            "strengths": "Documented skill",
+            "limitations": "Scope unverified",
+            "citations": [
+              {
+                "id": 1,
+                "quote": "Python"
+              }
+            ]
+          }
+        ]
+      },
+      "modelValid": true,
+      "rule_config": {
+        "matchMode": "context",
+        "accept": [
+          "Python"
+        ],
+        "reject": [
+          "No Python experience"
+        ],
+        "fields": [
+          "skills",
+          "work",
+          "projects",
+          "response",
+          "verified"
+        ]
+      }
+    },
+    {
+      "id": "en-negative-never-used",
+      "evidence": [
+        {
+          "id": 1,
+          "field": "response",
+          "excerpt": "I have never used Python.",
+          "source": "response"
+        }
+      ],
+      "hard": "unmet",
+      "route": "manual_review",
+      "model": {
+        "requirements": [],
+        "dimensions": [
+          {
+            "id": 1,
+            "status": "scored",
+            "score": 80,
+            "rationale": "Synthetic evidence-backed score",
+            "strengths": "Evidence is present",
+            "limitations": "Explicit negative evidence",
+            "citations": [
+              {
+                "id": 1,
+                "quote": "I have never used Python."
+              }
+            ]
+          }
+        ]
+      },
+      "modelValid": true,
+      "rule_config": {
+        "matchMode": "context",
+        "accept": [
+          "Python"
+        ],
+        "reject": [
+          "No Python experience"
+        ],
+        "fields": [
+          "skills",
+          "work",
+          "projects",
+          "response",
+          "verified"
+        ]
+      }
+    },
+    {
+      "id": "en-negative-no-experience",
+      "evidence": [
+        {
+          "id": 1,
+          "field": "response",
+          "excerpt": "I have no experience with Python.",
+          "source": "response"
+        }
+      ],
+      "hard": "unmet",
+      "route": "manual_review",
+      "model": {
+        "requirements": [],
+        "dimensions": [
+          {
+            "id": 1,
+            "status": "scored",
+            "score": 80,
+            "rationale": "Synthetic evidence-backed score",
+            "strengths": "Evidence is present",
+            "limitations": "Explicit negative evidence",
+            "citations": [
+              {
+                "id": 1,
+                "quote": "I have no experience with Python."
+              }
+            ]
+          }
+        ]
+      },
+      "modelValid": true,
+      "rule_config": {
+        "matchMode": "context",
+        "accept": [
+          "Python"
+        ],
+        "reject": [
+          "No Python experience"
+        ],
+        "fields": [
+          "skills",
+          "work",
+          "projects",
+          "response",
+          "verified"
+        ]
+      }
     },
     {
       "id": "explicitly-unmet",
-      "evidence": [{"id": 1, "field": "response", "excerpt": "No Python experience", "source": "response"}],
+      "evidence": [
+        {
+          "id": 1,
+          "field": "response",
+          "excerpt": "No Python experience",
+          "source": "response"
+        }
+      ],
       "hard": "unmet",
       "route": "manual_review",
-      "model": {"requirements": [], "dimensions": [{"id": 1, "status": "scored", "score": 99, "rationale": "Synthetic high-score fixture", "strengths": "", "limitations": "Required skill not met", "citations": [{"id": 1, "quote": "No Python experience"}]}]},
-      "modelValid": true
+      "model": {
+        "requirements": [],
+        "dimensions": [
+          {
+            "id": 1,
+            "status": "scored",
+            "score": 99,
+            "rationale": "Synthetic high-score fixture",
+            "strengths": "",
+            "limitations": "Required skill not met",
+            "citations": [
+              {
+                "id": 1,
+                "quote": "No Python experience"
+              }
+            ]
+          }
+        ]
+      },
+      "modelValid": true,
+      "rule_config": {
+        "matchMode": "context",
+        "accept": [
+          "Python"
+        ],
+        "reject": [
+          "No Python experience"
+        ],
+        "fields": [
+          "skills",
+          "work",
+          "projects",
+          "response",
+          "verified"
+        ]
+      }
     },
     {
-      "id": "contradictory",
-      "evidence": [{"id": 1, "field": "skills", "excerpt": "Python", "source": "resume"}, {"id": 2, "field": "response", "excerpt": "No Python experience", "source": "response"}],
-      "hard": "conflict",
-      "route": "manual_review",
-      "model": {"requirements": [], "dimensions": [{"id": 1, "status": "conflict", "score": null, "rationale": "Answer conflicts with resume", "strengths": "", "limitations": "Review required", "citations": [{"id": 1, "quote": "Python"}, {"id": 2, "quote": "No Python experience"}]}]},
-      "modelValid": true
+      "id": "fabricated-quote",
+      "evidence": [
+        {
+          "id": 1,
+          "field": "skills",
+          "excerpt": "Python",
+          "source": "resume"
+        }
+      ],
+      "hard": "met",
+      "route": null,
+      "model": {
+        "requirements": [],
+        "dimensions": [
+          {
+            "id": 1,
+            "status": "scored",
+            "score": 80,
+            "rationale": "Synthetic invalid fixture",
+            "strengths": "",
+            "limitations": "",
+            "citations": [
+              {
+                "id": 1,
+                "quote": "Invented project"
+              }
+            ]
+          }
+        ]
+      },
+      "modelValid": false,
+      "rule_config": {
+        "matchMode": "context",
+        "accept": [
+          "Python"
+        ],
+        "reject": [
+          "No Python experience"
+        ],
+        "fields": [
+          "skills",
+          "work",
+          "projects",
+          "response",
+          "verified"
+        ]
+      }
+    },
+    {
+      "id": "known-missing",
+      "evidence": [
+        {
+          "id": 1,
+          "field": "skills",
+          "excerpt": "SQL",
+          "source": "resume"
+        }
+      ],
+      "hard": "unknown",
+      "route": "needs_info",
+      "model": {
+        "requirements": [],
+        "dimensions": [
+          {
+            "id": 1,
+            "status": "unknown",
+            "score": null,
+            "rationale": "Evidence unavailable",
+            "strengths": "",
+            "limitations": "",
+            "citations": []
+          }
+        ]
+      },
+      "modelValid": true,
+      "rule_config": {
+        "matchMode": "context",
+        "accept": [
+          "Python"
+        ],
+        "reject": [
+          "No Python experience"
+        ],
+        "fields": [
+          "skills",
+          "work",
+          "projects",
+          "response",
+          "verified"
+        ]
+      }
+    },
+    {
+      "id": "not-required-is-not-negative",
+      "evidence": [
+        {
+          "id": 1,
+          "field": "response",
+          "excerpt": "Python is not required for this role.",
+          "source": "response"
+        }
+      ],
+      "hard": "unknown",
+      "route": "needs_info",
+      "model": {
+        "requirements": [],
+        "dimensions": [
+          {
+            "id": 1,
+            "status": "unknown",
+            "score": null,
+            "rationale": "No explicit evidence establishes candidate capability",
+            "strengths": "",
+            "limitations": "Evidence remains insufficient",
+            "citations": []
+          }
+        ]
+      },
+      "modelValid": true,
+      "rule_config": {
+        "matchMode": "context",
+        "accept": [
+          "Python"
+        ],
+        "reject": [
+          "No Python experience"
+        ],
+        "fields": [
+          "skills",
+          "work",
+          "projects",
+          "response",
+          "verified"
+        ]
+      }
+    },
+    {
+      "id": "skill-list-chinese-separator",
+      "evidence": [
+        {
+          "id": 1,
+          "field": "skills",
+          "excerpt": "Docker、Python、Pandas",
+          "source": "resume"
+        }
+      ],
+      "hard": "met",
+      "route": "hr_review",
+      "model": {
+        "requirements": [],
+        "dimensions": [
+          {
+            "id": 1,
+            "status": "scored",
+            "score": 80,
+            "rationale": "Synthetic evidence-backed score",
+            "strengths": "Evidence is present",
+            "limitations": "Scope still needs HR review",
+            "citations": [
+              {
+                "id": 1,
+                "quote": "Docker、Python、Pandas"
+              }
+            ]
+          }
+        ]
+      },
+      "modelValid": true,
+      "rule_config": {
+        "matchMode": "context",
+        "accept": [
+          "Python"
+        ],
+        "reject": [
+          "No Python experience"
+        ],
+        "fields": [
+          "skills",
+          "work",
+          "projects",
+          "response",
+          "verified"
+        ]
+      }
+    },
+    {
+      "id": "skill-list-comma",
+      "evidence": [
+        {
+          "id": 1,
+          "field": "skills",
+          "excerpt": "Docker, Python, Pandas",
+          "source": "resume"
+        }
+      ],
+      "hard": "met",
+      "route": "hr_review",
+      "model": {
+        "requirements": [],
+        "dimensions": [
+          {
+            "id": 1,
+            "status": "scored",
+            "score": 80,
+            "rationale": "Synthetic evidence-backed score",
+            "strengths": "Evidence is present",
+            "limitations": "Scope still needs HR review",
+            "citations": [
+              {
+                "id": 1,
+                "quote": "Docker, Python, Pandas"
+              }
+            ]
+          }
+        ]
+      },
+      "modelValid": true,
+      "rule_config": {
+        "matchMode": "context",
+        "accept": [
+          "Python"
+        ],
+        "reject": [
+          "No Python experience"
+        ],
+        "fields": [
+          "skills",
+          "work",
+          "projects",
+          "response",
+          "verified"
+        ]
+      }
+    },
+    {
+      "id": "skill-list-slash",
+      "evidence": [
+        {
+          "id": 1,
+          "field": "skills",
+          "excerpt": "Python / Pandas / Docker",
+          "source": "resume"
+        }
+      ],
+      "hard": "met",
+      "route": "hr_review",
+      "model": {
+        "requirements": [],
+        "dimensions": [
+          {
+            "id": 1,
+            "status": "scored",
+            "score": 80,
+            "rationale": "Synthetic evidence-backed score",
+            "strengths": "Evidence is present",
+            "limitations": "Scope still needs HR review",
+            "citations": [
+              {
+                "id": 1,
+                "quote": "Python / Pandas / Docker"
+              }
+            ]
+          }
+        ]
+      },
+      "modelValid": true,
+      "rule_config": {
+        "matchMode": "context",
+        "accept": [
+          "Python"
+        ],
+        "reject": [
+          "No Python experience"
+        ],
+        "fields": [
+          "skills",
+          "work",
+          "projects",
+          "response",
+          "verified"
+        ]
+      }
+    },
+    {
+      "id": "uncertain-answer-remains-unknown",
+      "evidence": [
+        {
+          "id": 1,
+          "field": "response",
+          "excerpt": "我不确定是否用过 Python。",
+          "source": "response"
+        }
+      ],
+      "hard": "unknown",
+      "route": "needs_info",
+      "model": {
+        "requirements": [],
+        "dimensions": [
+          {
+            "id": 1,
+            "status": "unknown",
+            "score": null,
+            "rationale": "No explicit evidence establishes candidate capability",
+            "strengths": "",
+            "limitations": "Evidence remains insufficient",
+            "citations": []
+          }
+        ]
+      },
+      "modelValid": true,
+      "rule_config": {
+        "matchMode": "context",
+        "accept": [
+          "Python"
+        ],
+        "reject": [
+          "No Python experience"
+        ],
+        "fields": [
+          "skills",
+          "work",
+          "projects",
+          "response",
+          "verified"
+        ]
+      }
     },
     {
       "id": "unknown-with-score",
       "evidence": [],
       "hard": "unknown",
       "route": null,
-      "model": {"requirements": [], "dimensions": [{"id": 1, "status": "unknown", "score": 50, "rationale": "Synthetic invalid fixture", "strengths": "", "limitations": "", "citations": []}]},
-      "modelValid": false
+      "model": {
+        "requirements": [],
+        "dimensions": [
+          {
+            "id": 1,
+            "status": "unknown",
+            "score": 50,
+            "rationale": "Synthetic invalid fixture",
+            "strengths": "",
+            "limitations": "",
+            "citations": []
+          }
+        ]
+      },
+      "modelValid": false,
+      "rule_config": {
+        "matchMode": "context",
+        "accept": [
+          "Python"
+        ],
+        "reject": [
+          "No Python experience"
+        ],
+        "fields": [
+          "skills",
+          "work",
+          "projects",
+          "response",
+          "verified"
+        ]
+      }
     },
     {
       "id": "unowned-source",
-      "evidence": [{"id": 1, "field": "skills", "excerpt": "Python", "source": "resume"}],
+      "evidence": [
+        {
+          "id": 1,
+          "field": "skills",
+          "excerpt": "Python",
+          "source": "resume"
+        }
+      ],
       "hard": "met",
       "route": null,
-      "model": {"requirements": [], "dimensions": [{"id": 1, "status": "scored", "score": 80, "rationale": "Synthetic invalid fixture", "strengths": "", "limitations": "", "citations": [{"id": 2, "quote": "Python"}]}]},
-      "modelValid": false
+      "model": {
+        "requirements": [],
+        "dimensions": [
+          {
+            "id": 1,
+            "status": "scored",
+            "score": 80,
+            "rationale": "Synthetic invalid fixture",
+            "strengths": "",
+            "limitations": "",
+            "citations": [
+              {
+                "id": 2,
+                "quote": "Python"
+              }
+            ]
+          }
+        ]
+      },
+      "modelValid": false,
+      "rule_config": {
+        "matchMode": "context",
+        "accept": [
+          "Python"
+        ],
+        "reject": [
+          "No Python experience"
+        ],
+        "fields": [
+          "skills",
+          "work",
+          "projects",
+          "response",
+          "verified"
+        ]
+      }
     },
     {
-      "id": "fabricated-quote",
-      "evidence": [{"id": 1, "field": "skills", "excerpt": "Python", "source": "resume"}],
-      "hard": "met",
-      "route": null,
-      "model": {"requirements": [], "dimensions": [{"id": 1, "status": "scored", "score": 80, "rationale": "Synthetic invalid fixture", "strengths": "", "limitations": "", "citations": [{"id": 1, "quote": "Invented project"}]}]},
-      "modelValid": false
+      "id": "unrelated-mention-remains-unknown",
+      "evidence": [
+        {
+          "id": 1,
+          "field": "response",
+          "excerpt": "I saw Python in the job description.",
+          "source": "response"
+        }
+      ],
+      "hard": "unknown",
+      "route": "needs_info",
+      "model": {
+        "requirements": [],
+        "dimensions": [
+          {
+            "id": 1,
+            "status": "unknown",
+            "score": null,
+            "rationale": "No explicit evidence establishes candidate capability",
+            "strengths": "",
+            "limitations": "Evidence remains insufficient",
+            "citations": []
+          }
+        ]
+      },
+      "modelValid": true,
+      "rule_config": {
+        "matchMode": "context",
+        "accept": [
+          "Python"
+        ],
+        "reject": [
+          "No Python experience"
+        ],
+        "fields": [
+          "skills",
+          "work",
+          "projects",
+          "response",
+          "verified"
+        ]
+      }
+    },
+    {
+      "id": "zh-negative-no-use",
+      "evidence": [
+        {
+          "id": 1,
+          "field": "response",
+          "excerpt": "我没有用过 Python",
+          "source": "response"
+        }
+      ],
+      "hard": "unmet",
+      "route": "manual_review",
+      "model": {
+        "requirements": [],
+        "dimensions": [
+          {
+            "id": 1,
+            "status": "scored",
+            "score": 80,
+            "rationale": "Synthetic evidence-backed score",
+            "strengths": "Evidence is present",
+            "limitations": "Explicit negative evidence",
+            "citations": [
+              {
+                "id": 1,
+                "quote": "我没有用过 Python"
+              }
+            ]
+          }
+        ]
+      },
+      "modelValid": true,
+      "rule_config": {
+        "matchMode": "context",
+        "accept": [
+          "Python"
+        ],
+        "reject": [
+          "No Python experience"
+        ],
+        "fields": [
+          "skills",
+          "work",
+          "projects",
+          "response",
+          "verified"
+        ]
+      }
+    },
+    {
+      "id": "zh-negative-unfamiliar",
+      "evidence": [
+        {
+          "id": 1,
+          "field": "response",
+          "excerpt": "我不熟悉Python",
+          "source": "response"
+        }
+      ],
+      "hard": "unmet",
+      "route": "manual_review",
+      "model": {
+        "requirements": [],
+        "dimensions": [
+          {
+            "id": 1,
+            "status": "scored",
+            "score": 80,
+            "rationale": "Synthetic evidence-backed score",
+            "strengths": "Evidence is present",
+            "limitations": "Explicit negative evidence",
+            "citations": [
+              {
+                "id": 1,
+                "quote": "我不熟悉Python"
+              }
+            ]
+          }
+        ]
+      },
+      "modelValid": true,
+      "rule_config": {
+        "matchMode": "context",
+        "accept": [
+          "Python"
+        ],
+        "reject": [
+          "No Python experience"
+        ],
+        "fields": [
+          "skills",
+          "work",
+          "projects",
+          "response",
+          "verified"
+        ]
+      }
+    },
+    {
+      "id": "zh-not-required-is-not-negative",
+      "evidence": [
+        {
+          "id": 1,
+          "field": "response",
+          "excerpt": "岗位不要求 Python。",
+          "source": "response"
+        }
+      ],
+      "hard": "unknown",
+      "route": "needs_info",
+      "model": {
+        "requirements": [],
+        "dimensions": [
+          {
+            "id": 1,
+            "status": "unknown",
+            "score": null,
+            "rationale": "No explicit evidence establishes candidate capability",
+            "strengths": "",
+            "limitations": "Evidence remains insufficient",
+            "citations": []
+          }
+        ]
+      },
+      "modelValid": true,
+      "rule_config": {
+        "matchMode": "context",
+        "accept": [
+          "Python"
+        ],
+        "reject": [
+          "No Python experience"
+        ],
+        "fields": [
+          "skills",
+          "work",
+          "projects",
+          "response",
+          "verified"
+        ]
+      }
     },
     {
       "id": "token-multi-skill",
-      "rule_config": {"accept": ["Python"], "reject": ["No Python experience"], "fields": ["skills"], "matchMode": "token"},
-      "evidence": [{"id": 1, "field": "skills", "excerpt": "Python/PostgreSQL、C++", "source": "resume"}],
+      "rule_config": {
+        "accept": [
+          "Python"
+        ],
+        "reject": [
+          "No Python experience"
+        ],
+        "fields": [
+          "skills"
+        ],
+        "matchMode": "token"
+      },
+      "evidence": [
+        {
+          "id": 1,
+          "field": "skills",
+          "excerpt": "Python/PostgreSQL、C++",
+          "source": "resume"
+        }
+      ],
       "hard": "met",
       "route": "hr_review",
-      "model": {"requirements": [], "dimensions": [{"id": 1, "status": "scored", "score": 80, "rationale": "Resume lists Python", "strengths": "Documented skill", "limitations": "Scope unknown", "citations": [{"id": 1, "quote": "Python"}]}]},
+      "model": {
+        "requirements": [],
+        "dimensions": [
+          {
+            "id": 1,
+            "status": "scored",
+            "score": 80,
+            "rationale": "Resume lists Python",
+            "strengths": "Documented skill",
+            "limitations": "Scope unknown",
+            "citations": [
+              {
+                "id": 1,
+                "quote": "Python"
+              }
+            ]
+          }
+        ]
+      },
       "modelValid": true
     },
     {
       "id": "token-js-boundary",
-      "rule_config": {"accept": ["Java"], "reject": ["No Java experience"], "fields": ["skills"], "matchMode": "token"},
-      "evidence": [{"id": 1, "field": "skills", "excerpt": "JavaScript, Go", "source": "resume"}],
+      "rule_config": {
+        "accept": [
+          "Java"
+        ],
+        "reject": [
+          "No Java experience"
+        ],
+        "fields": [
+          "skills"
+        ],
+        "matchMode": "token"
+      },
+      "evidence": [
+        {
+          "id": 1,
+          "field": "skills",
+          "excerpt": "JavaScript, Go",
+          "source": "resume"
+        }
+      ],
       "hard": "unknown",
       "route": "needs_info",
-      "model": {"requirements": [], "dimensions": [{"id": 1, "status": "unknown", "score": null, "rationale": "Java evidence unavailable", "strengths": "", "limitations": "", "citations": []}]},
+      "model": {
+        "requirements": [],
+        "dimensions": [
+          {
+            "id": 1,
+            "status": "unknown",
+            "score": null,
+            "rationale": "Java evidence unavailable",
+            "strengths": "",
+            "limitations": "",
+            "citations": []
+          }
+        ]
+      },
       "modelValid": true
     },
     {
       "id": "token-same-excerpt-conflict",
-      "rule_config": {"accept": ["Python"], "reject": ["No Python experience"], "fields": ["response"], "matchMode": "token"},
-      "evidence": [{"id": 1, "field": "response", "excerpt": "Python | No Python experience", "source": "response"}],
+      "rule_config": {
+        "accept": [
+          "Python"
+        ],
+        "reject": [
+          "No Python experience"
+        ],
+        "fields": [
+          "response"
+        ],
+        "matchMode": "token"
+      },
+      "evidence": [
+        {
+          "id": 1,
+          "field": "response",
+          "excerpt": "Python | No Python experience",
+          "source": "response"
+        }
+      ],
       "hard": "conflict",
       "route": "manual_review",
-      "model": {"requirements": [], "dimensions": [{"id": 1, "status": "unknown", "score": null, "rationale": "Conflicting statements require review", "strengths": "", "limitations": "", "citations": []}]},
+      "model": {
+        "requirements": [],
+        "dimensions": [
+          {
+            "id": 1,
+            "status": "unknown",
+            "score": null,
+            "rationale": "Conflicting statements require review",
+            "strengths": "",
+            "limitations": "",
+            "citations": []
+          }
+        ]
+      },
       "modelValid": true
     },
     {
       "id": "token-missing",
-      "rule_config": {"accept": ["Go"], "reject": ["No Go experience"], "fields": ["skills"], "matchMode": "token"},
+      "rule_config": {
+        "accept": [
+          "Go"
+        ],
+        "reject": [
+          "No Go experience"
+        ],
+        "fields": [
+          "skills"
+        ],
+        "matchMode": "token"
+      },
       "evidence": [],
       "hard": "unknown",
       "route": "needs_info",
-      "model": {"requirements": [], "dimensions": [{"id": 1, "status": "unknown", "score": null, "rationale": "No evidence", "strengths": "", "limitations": "", "citations": []}]},
+      "model": {
+        "requirements": [],
+        "dimensions": [
+          {
+            "id": 1,
+            "status": "unknown",
+            "score": null,
+            "rationale": "No evidence",
+            "strengths": "",
+            "limitations": "",
+            "citations": []
+          }
+        ]
+      },
       "modelValid": true
     }
-  ]
+  ],
+  "ruleVersion": "evidence-aware-hard-condition-v2"
 }

@@ -77,6 +77,8 @@ def test_admin_governs_own_members_grants_and_secret_references(governance):
     assert client.get(members_path, headers=s["hr"]).status_code == 404
     mismatched_kind = s["codec"].issue(kind="admin", subject=s["hr_actor"].subject, org_id=s["org"])
     assert client.get(members_path, headers={"Authorization": f"Bearer {mismatched_kind}"}).status_code == 404
+    mismatched_member = s["codec"].issue(kind="hr", subject=s["admin_subject"], org_id=s["org"])
+    assert client.get(members_path, headers={"Authorization": f"Bearer {mismatched_member}"}).status_code == 404
     own_member_ids = {item["userId"] for item in client.get(members_path, headers=auth).json()["items"]}
     assert str(s["other_user"]) not in own_member_ids
     # Matching the path is insufficient when the token subject has no admin membership in that tenant.

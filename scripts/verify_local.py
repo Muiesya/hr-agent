@@ -43,14 +43,23 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--migrate", action="store_true",
                         help="migrate the fresh database in HR_AGENT_TEST_DSN and check invariants")
+    for option in ("--role", "--admin-role", "--erasure-role"):
+        parser.add_argument(option, help="existing restricted login for the corresponding migration grants")
     args = parser.parse_args(argv)
+    if (args.role or args.admin_role or args.erasure_role) and not args.migrate:
+        parser.error("role options require --migrate")
 
     run_step("Python compilation", "-m", "compileall", "-q", "hr_agent", "tests")
     if args.migrate:
         test_dsn = os.getenv("HR_AGENT_TEST_DSN")
         if not test_dsn:
             parser.error("--migrate requires HR_AGENT_TEST_DSN")
-        run_step("test database migration and invariants", "-m", "hr_agent.migrate", "--check-invariants",
+        role_args = []
+        for option, role in (("--role", args.role), ("--admin-role", args.admin_role),
+                             ("--erasure-role", args.erasure_role)):
+            if role is not None:
+                role_args.extend((option, role))
+        run_step("test database migration and invariants", "-m", "hr_agent.migrate", "--check-invariants", *role_args,
                  env={**os.environ, "HR_AGENT_ADMIN_DSN": test_dsn})
     run_step("pytest", "-m", "pytest", "-q", "-rs", "--strict-markers")
 

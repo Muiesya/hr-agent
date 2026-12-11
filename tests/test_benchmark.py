@@ -6,8 +6,8 @@ from hr_agent.benchmark import run_benchmark
 def test_fixed_baseline_is_green_and_identifies_a_changed_expectation():
     dataset = Path(__file__).resolve().parent / "fixtures" / "screening-baseline.json"
     report = run_benchmark(dataset)
-    assert len(report["cases"]) == 11
-    assert {case["id"]: case["hard"] for case in report["cases"][7:]} == {
+    assert len(report["cases"]) == 23
+    assert {case["id"]: case["hard"] for case in report["cases"] if case["id"].startswith("token-")} == {
         "token-multi-skill": "met", "token-js-boundary": "unknown",
         "token-same-excerpt-conflict": "conflict", "token-missing": "unknown",
     }
@@ -31,3 +31,16 @@ def test_pilot_comparison_reports_medians_agreement_and_differences():
         "hardConditionAgreement": 0.75, "routingAgreement": 0.75, "missingMisclassifiedAsUnmet": 1,
     }
     assert [case["id"] for case in report["differences"]] == ["synthetic-missing"]
+    assert report["byManualHard"] == {
+        "met": {"samples": 1, "hardConditionAgreement": 1.0, "routingAgreement": 1.0,
+                "missingMisclassifiedAsUnmet": 0},
+        "unknown": {"samples": 1, "hardConditionAgreement": 0.0, "routingAgreement": 0.0,
+                    "missingMisclassifiedAsUnmet": 1},
+        "unmet": {"samples": 1, "hardConditionAgreement": 1.0, "routingAgreement": 1.0,
+                  "missingMisclassifiedAsUnmet": 0},
+        "conflict": {"samples": 1, "hardConditionAgreement": 1.0, "routingAgreement": 1.0,
+                     "missingMisclassifiedAsUnmet": 0},
+    }
+    from hr_agent.benchmark import main
+    assert main(["--pilot-compare", str(dataset)]) == 0
+    assert main(["--pilot-compare", str(dataset), "--strict"]) == 1

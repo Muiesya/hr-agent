@@ -12,6 +12,7 @@ from psycopg.conninfo import make_conninfo
 from hr_agent.api import create_app
 from hr_agent.erasure import CleanupError, ErasureExecutor, ErasureService
 from hr_agent.evaluation_rules import EvaluationError
+from hr_agent.ingest import IntakeError
 from hr_agent.screening import ScreeningRunner
 from test_agent_tasks import approve, mail_app
 from test_evaluation import evaluation_app
@@ -70,6 +71,7 @@ def test_retention_admin_queue_and_operator_cleanup(mail_app, monkeypatch):
                           headers=identity).status_code == 404
         listed = client.get(path + "/retention-candidates", headers=identity).json()["items"]
         assert [item["candidateId"] for item in listed] == [str(eligible)]
+        assert listed[0]["source"] == "no_application"
         monkeypatch.setenv("HR_AGENT_RETENTION_DAYS", "28")
         assert {item["candidateId"] for item in client.get(path + "/retention-candidates", headers=identity).json()["items"]
                 } == {str(eligible), str(recent)}
@@ -96,6 +98,97 @@ def test_retention_admin_queue_and_operator_cleanup(mail_app, monkeypatch):
         assert completed["status"] == "completed" and completed["resultSummary"]["database"]["candidateNames"] == 1
 
 
+def test_retention_requires_aged_terminal_applications_without_inflight_work(hr_app, monkeypatch):
+    from hr_agent.admin import AdminService
+
+    monkeypatch.setenv("HR_AGENT_RETENTION_DAYS", "30")
+    _, evaluation, _, _, codec, hr_actor, _, org, job, application, _ = hr_app
+    run_id = int(evaluation.create(hr_actor, application, 1, 1, "retention-run")["runId"])
+    evaluation.process(org, run_id)
+    dsn = os.environ["HR_AGENT_TEST_DSN"]
+    subject = f"retention-terminal-{uuid4()}"
+    with psycopg.connect(dsn) as conn:
+        member, = conn.execute("INSERT INTO recruitment.users(subject_id) VALUES (%s) RETURNING id",
+                               (subject,)).fetchone()
+        conn.execute("INSERT INTO recruitment.org_memberships VALUES (%s,%s,'admin',true)", (org, member))
+        closed, = conn.execute("SELECT candidate_id FROM recruitment.applications WHERE (org_id,id)=(%s,%s)",
+                               (org, application)).fetchone()
+        run, version = conn.execute(
+            "SELECT id,job_version FROM recruitment.evaluation_runs WHERE (org_id,application_id)=(%s,%s)",
+            (org, application),
+        ).fetchone()
+        review, = conn.execute(
+            """INSERT INTO recruitment.evaluation_reviews(org_id,run_id,application_id,job_id,job_version,
+               reviewer_id,decision,reason) VALUES (%s,%s,%s,%s,%s,%s,'confirm','Synthetic') RETURNING id""",
+            (org, run, application, job, version, member),
+        ).fetchone()
+        conn.execute(
+            """INSERT INTO recruitment.application_decisions(org_id,application_id,run_id,review_id,
+               reviewer_id,request_key,decision,reason,decided_at)
+               VALUES (%s,%s,%s,%s,%s,'fixture-close','close','Synthetic',now()-interval '30 days')""",
+            (org, application, run, review, member),
+        )
+
+        def seed_application(days):
+            candidate, = conn.execute(
+                "INSERT INTO recruitment.candidates(org_id,created_at) VALUES (%s,now()-interval '60 days') RETURNING id",
+                (org,),
+            ).fetchone()
+            app_id, = conn.execute(
+                """INSERT INTO recruitment.applications(org_id,job_id,candidate_id,withdrawn_at)
+                   VALUES (%s,%s,%s,now()-make_interval(days=>%s)) RETURNING id""",
+                (org, job, candidate, days),
+            ).fetchone()
+            return candidate, app_id
+
+        withdrawn, _ = seed_application(31)
+        recent, _ = seed_application(29)
+        processing, _ = seed_application(None)
+        inflight, inflight_app = seed_application(31)
+        conn.execute(
+            "INSERT INTO recruitment.agent_tasks(org_id,application_id,task_key,status) VALUES (%s,%s,'fixture','running')",
+            (org, inflight_app),
+        )
+        sending, sending_app = seed_application(None)
+        account, = conn.execute(
+            """INSERT INTO recruitment.communication_accounts(org_id,provider,external_key,credential_ref)
+               VALUES (%s,'fixture','retention-outbound','vault://fixture') RETURNING id""", (org,),
+        ).fetchone()
+        thread, = conn.execute(
+            "INSERT INTO recruitment.communication_threads(org_id,application_id,account_id) VALUES (%s,%s,%s) RETURNING id",
+            (org, sending_app, account),
+        ).fetchone()
+        action, = conn.execute(
+            """INSERT INTO recruitment.outbound_actions(org_id,thread_id,intention_key,mode,recipient,body)
+               VALUES (%s,%s,'fixture','first_contact','fixture@example.invalid','Synthetic') RETURNING id""",
+            (org, thread),
+        ).fetchone()
+        approval, = conn.execute(
+            """INSERT INTO recruitment.outbound_approvals(org_id,action_id,approver_id,decision)
+               SELECT %s,%s,u.id,'approved' FROM recruitment.users u WHERE u.subject_id=%s RETURNING id""",
+            (org, action, hr_actor.subject),
+        ).fetchone()
+        conn.execute(
+            "UPDATE recruitment.outbound_actions SET approval_id=%s,status='dispatching' WHERE (org_id,id)=(%s,%s)",
+            (approval, org, action),
+        )
+        conn.execute(
+            "UPDATE recruitment.applications SET withdrawn_at=now()-interval '31 days' WHERE (org_id,id)=(%s,%s)",
+            (org, sending_app),
+        )
+
+    actor = codec.verify(codec.issue(kind="admin", subject=subject, org_id=org))
+    service = AdminService(dsn)
+    items = {item["candidateId"]: item["source"] for item in service.retention_candidates(actor, 0, 25)["items"]}
+    assert items == {str(closed): "terminal_application", str(withdrawn): "terminal_application"}
+    assert {str(recent), str(processing), str(inflight), str(sending)}.isdisjoint(items)
+    with pytest.raises(IntakeError, match="retention_candidate_ineligible"):
+        service.approve_retention(actor, sending, "no-inflight-cleanup")
+    assert service.erasure_queue(actor, 0, 25)["items"] == []
+    receipt = service.approve_retention(actor, withdrawn, "eligible-withdrawal")
+    assert receipt["status"] == "pending"
+
+
 def test_at12_erasure_applies_to_candidate_artifacts_and_preserves_history(mail_app, monkeypatch):
     intake, evaluation, routing, review, codec, actor, token, org, seed_app, account, _, provider, _, mail = mail_app
     admin_dsn = os.environ["HR_AGENT_TEST_DSN"]
@@ -118,7 +211,7 @@ def test_at12_erasure_applies_to_candidate_artifacts_and_preserves_history(mail_
     operator_dsn = make_conninfo(admin_dsn, options=f"-c role={role}")
     root = f"/api/v1/organizations/{org}"
     auth = {"Authorization": f"Bearer {token}"}
-    admin_auth = {"Authorization": "Bearer " + codec.issue(kind="hr", subject=other_role, org_id=org),
+    admin_auth = {"Authorization": "Bearer " + codec.issue(kind="admin", subject=other_role, org_id=org),
                   "Idempotency-Key": "erase"}
     public = codec.issue(kind="candidate", subject="erasure-candidate", org_id=org, job_id=job)
     public_path = f"/api/v1/public/jobs/qa-erasure-{org}"
@@ -178,6 +271,14 @@ def test_at12_erasure_applies_to_candidate_artifacts_and_preserves_history(mail_
         endpoint = f"{root}/jobs/{job}/candidates/{candidate_id}/erasure-requests"
         body = {"reason": "Candidate requests deletion"}
         assert client.post(endpoint, json=body, headers=auth).status_code == 400
+        wrong_kind = {"Authorization": "Bearer " + codec.issue(kind="hr", subject=other_role, org_id=org),
+                      "Idempotency-Key": "erasure-wrong-role"}
+        assert client.post(endpoint, json=body, headers=wrong_kind).status_code == 404
+        with psycopg.connect(admin_dsn) as conn:
+            assert conn.execute(
+                "SELECT count(*) FROM recruitment.audit_logs WHERE org_id=%s AND actor_kind='admin'",
+                (org,),
+            ).fetchone()[0] == 0
         pending = client.post(endpoint, json=body, headers=admin_auth)
         assert pending.status_code == 201 and pending.json()["status"] == "pending", pending.json()
         receipt_path = pending.headers["Location"]

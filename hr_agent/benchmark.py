@@ -10,7 +10,7 @@ from typing import Annotated, Literal
 from pydantic import Field
 
 from .evaluation_rules import Evidence, EvaluationError, Shape, determine_hard, validate_model
-from .model_gateway import PROMPT_VERSION, RULE_VERSION
+from .model_gateway import PROMPT_VERSION, hard_rule_version
 from .routing import VERSION as ROUTING_VERSION
 from .routing import decide_route
 
@@ -74,7 +74,8 @@ def run_benchmark(dataset, route_overrides=None):
     return {
         "datasetVersion": fixtures["datasetVersion"], "rubricVersion": fixtures["rubricVersion"],
         "modelVersion": fixtures["modelVersion"], "promptVersion": PROMPT_VERSION,
-        "ruleVersion": RULE_VERSION, "routingVersion": ROUTING_VERSION,
+        "ruleVersion": hard_rule_version(case.get("rule_config") for case in fixtures["cases"]),
+        "routingVersion": ROUTING_VERSION,
         "metrics": {
             "routingAccuracy": sum(case["route"] == case["expectedRoute"] for case in routed) / len(routed),
             "routingCases": len(routed),
@@ -96,8 +97,19 @@ def run_pilot_comparison(dataset):
               "routingAgreement": case.manualRoute == case.agentRoute,
               "missingMisclassifiedAsUnmet": case.manualHard == "unknown" and case.agentHard == "unmet"}
              for case in fixtures.cases]
+    by_manual_hard = {}
+    for state in ("met", "unmet", "unknown", "conflict"):
+        group = [case for case in cases if case["manualHard"] == state]
+        total = len(group)
+        by_manual_hard[state] = {
+            "samples": total,
+            "hardConditionAgreement": sum(case["hardAgreement"] for case in group) / total if total else None,
+            "routingAgreement": sum(case["routingAgreement"] for case in group) / total if total else None,
+            "missingMisclassifiedAsUnmet": sum(case["missingMisclassifiedAsUnmet"] for case in group),
+        }
     return {
         "datasetVersion": fixtures.datasetVersion,
+        "byManualHard": by_manual_hard,
         "metrics": {
             "samples": len(cases),
             "manualMedianMs": median(case.manualElapsedMs for case in fixtures.cases),
@@ -111,11 +123,14 @@ def run_pilot_comparison(dataset):
     }
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dataset", type=Path, nargs="?")
     parser.add_argument("--pilot-compare", type=Path, metavar="FILE")
-    args = parser.parse_args()
+    parser.add_argument("--strict", action="store_true", help="fail pilot comparison on any disagreement")
+    args = parser.parse_args(argv)
+    if args.strict and args.pilot_compare is None:
+        parser.error("--strict requires --pilot-compare")
     if (args.dataset is None) == (args.pilot_compare is None):
         parser.error("supply either a baseline dataset or --pilot-compare FILE")
     if args.pilot_compare is not None:
@@ -124,7 +139,7 @@ def main():
         except (OSError, ValueError):
             parser.exit(2, "Invalid pilot comparison dataset. Check the format and unique sample IDs.\n")
         print(json.dumps(report, ensure_ascii=False, indent=2))
-        return 0
+        return int(args.strict and bool(report["differences"]))
     report = run_benchmark(args.dataset)
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 1 if report["failures"] else 0

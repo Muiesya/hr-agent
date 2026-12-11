@@ -7,6 +7,7 @@ RULE = {
     "id": 1,
     "description": "Python",
     "rule_config": {
+        "matchMode": "context",
         "accept": ["Python"],
         "reject": ["No Python experience"],
         "fields": ["skills", "work", "projects", "response", "verified"],
@@ -88,6 +89,7 @@ def test_rule_terms_are_normalized_before_duplicate_validation():
     invalid = {
         "id": 1,
         "rule_config": {
+            "matchMode": "context",
             "accept": ["Python"],
             "reject": ["ＰＹＴＨＯＮ"],
             "fields": ["skills"],

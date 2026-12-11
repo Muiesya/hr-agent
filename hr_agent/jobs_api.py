@@ -6,6 +6,7 @@ from fastapi import Depends, Query, Response
 from pydantic import Field, model_validator
 
 from .api import IDEMPOTENCY_KEY, RESOURCE_ID, Input
+from .evaluation_rules import normalize_context
 
 
 class SalaryRange(Input):
@@ -28,13 +29,14 @@ class Requirement(Input):
     fields: list[Literal["skills", "education", "work", "projects", "response", "verified"]] = Field(
         default_factory=list, max_length=6,
     )
-    match_mode: Literal["exact", "token"] = Field(alias="matchMode", default="exact")
+    match_mode: Literal["exact", "token", "context"] = Field(alias="matchMode", default="exact")
 
     @model_validator(mode="after")
     def validate_rule(self):
         if (self.accept or self.reject) and (self.kind != "required" or not self.fields or not self.accept):
             raise ValueError("deterministic rules require a hard condition, positive expressions and evidence fields")
-        if {value.casefold() for value in self.accept} & {value.casefold() for value in self.reject}:
+        normalize = normalize_context if self.match_mode == "context" else str.casefold
+        if {normalize(value) for value in self.accept} & {normalize(value) for value in self.reject}:
             raise ValueError("accept and reject expressions must be distinct")
         return self
 

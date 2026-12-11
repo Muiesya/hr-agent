@@ -33,4 +33,5 @@ GRANT UPDATE (status,generation,lease_id,leased_until,retry_after,error_code,inp
 GRANT UPDATE (status,output_ref,next_retry_at) ON agent_task_steps TO :"erasure_role";
 GRANT UPDATE (reason,before_values,after_values), INSERT ON audit_logs TO :"erasure_role";
 GRANT UPDATE (result) ON hr_command_receipts TO :"erasure_role";
-GRANT EXECUTE ON FUNCTION retention_candidate_since(bigint,bigint),unlinked_model_artifacts(text[]) TO :"erasure_role";
+GRANT EXECUTE ON FUNCTION retention_candidate_since(bigint,bigint),retention_candidate_eligibility(bigint,bigint),
+  unlinked_model_artifacts(text[]) TO :"erasure_role";

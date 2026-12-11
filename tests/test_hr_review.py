@@ -220,8 +220,23 @@ def test_verification_permissions_and_withdrawn_writes(hr_app, verification_api)
         assert client.post(url + "/evidence", headers=other, json=evidence).status_code == 404
     headers = {**auth, "Idempotency-Key": "withdrawal"}
     withdrawal = f"/api/v1/organizations/{org}/jobs/{job}/applications/{application}/withdrawals"
-    assert client.post(withdrawal, headers=headers, json={"expectedVersion": 1, "reason": "Candidate withdrew"}).status_code == 201
-    for path, payload in [(status_url, body), (url + "/evidence", evidence)]:
+    paths = [(status_url, body, "reason"), (url + "/evidence", evidence, "note")]
+    saved = []
+    for index, (path, payload, _) in enumerate(paths):
+        replay_headers = {**auth, "Idempotency-Key": f"before-withdrawal-{index}"}
+        response = client.post(path, headers=replay_headers, json=payload)
+        assert response.status_code in (200, 201)
+        saved.append((replay_headers, response.json()))
+
+    withdrawn = {"expectedVersion": 2, "reason": "Candidate withdrew"}
+    assert client.post(withdrawal, headers=headers, json=withdrawn).status_code == 201
+    conflict = client.post(withdrawal, headers=headers, json={**withdrawn, "reason": "Different reason"})
+    assert conflict.status_code == 409 and conflict.json()["error"]["code"] == "idempotency_conflict"
+    for (path, payload, changed), (replay_headers, result) in zip(paths, saved, strict=True):
+        response = client.post(path, headers=replay_headers, json=payload)
+        assert response.status_code in (200, 201) and response.json() == result
+        response = client.post(path, headers=replay_headers, json={**payload, changed: "Different reason"})
+        assert response.status_code == 409 and response.json()["error"]["code"] == "idempotency_conflict"
         response = client.post(path, headers=headers, json=payload)
         assert response.status_code == 409 and response.json()["error"]["code"] == "invalid_transition"
-    assert client.get(questions, headers=auth).json()["items"][0]["status"] == "pending"
+    assert client.get(questions, headers=auth).json()["items"][0]["status"] == "declined"

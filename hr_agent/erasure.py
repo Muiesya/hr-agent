@@ -57,7 +57,7 @@ class ErasureService:
             raise IntakeError(404, "resource_not_found")
         row = conn.execute("SELECT user_id,role FROM recruitment.erasure_job_actor(%s,%s,%s)",
                            (actor.subject, actor.org_id, job_id)).fetchone()
-        if row is None or (actor.kind == "admin" and row["role"] != "admin"):
+        if row is None or actor.kind != row["role"]:
             raise IntakeError(404, "resource_not_found")
         return row
 

@@ -12,6 +12,7 @@ GRANT SELECT, INSERT ON admin_command_receipts TO :"admin_role";
 GRANT SELECT (org_id,id,candidate_id,job_id,status,requested_at,requested_by,completed_at,result_summary)
   ON data_erasure_requests TO :"admin_role";
 GRANT EXECUTE ON FUNCTION admin_retention_candidates(text,bigint,integer,bigint,integer),
+  admin_retention_candidates_with_source(text,bigint,integer,bigint,integer),
   admin_retention_request(text,bigint,bigint,integer,text,text) TO :"admin_role";
 GRANT INSERT (org_id,job_id,actor_kind,actor_user_id,object_type,object_ref,action,reason,before_values,after_values)
   ON audit_logs TO :"admin_role";

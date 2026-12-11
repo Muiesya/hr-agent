@@ -397,15 +397,16 @@ class EvaluationService:
             if not run:
                 raise IntakeError(404, "resource_not_found")
             requirements = conn.execute(
-                """SELECT a.requirement_id,a.result,a.reason,
+                """SELECT a.requirement_id,a.result,a.reason,q.description,q.kind,
                    ARRAY(SELECT e.evidence_id FROM recruitment.requirement_evidence e
                          WHERE (e.org_id,e.run_id,e.requirement_id)=(a.org_id,a.run_id,a.requirement_id)
                          ORDER BY e.evidence_id) AS citations
-                   FROM recruitment.application_requirement_assessments a
+                   FROM recruitment.application_requirement_assessments a JOIN recruitment.job_requirements q
+                   ON (a.org_id,a.job_id,a.job_version,a.requirement_id)=(q.org_id,q.job_id,q.job_version,q.id)
                    WHERE (a.org_id,a.run_id)=(%s,%s) ORDER BY a.requirement_id""", args,
             ).fetchall()
             scores = conn.execute(
-                """SELECT a.id AS score_id,a.dimension_id,d.rubric,a.status,a.score::float8 AS score,
+                """SELECT a.id AS score_id,a.dimension_id,d.name,d.rubric,a.status,a.score::float8 AS score,
                    a.rationale,a.strengths,a.limitations,
                    ARRAY(SELECT e.evidence_id FROM recruitment.evaluation_dimension_evidence e
                          WHERE (e.org_id,e.score_id)=(a.org_id,a.id) ORDER BY e.evidence_id) AS citations
@@ -415,10 +416,11 @@ class EvaluationService:
             ).fetchall()
             return {**self.run_summary(run),
                     "requirements": [{"id": str(row["requirement_id"]), "result": row["result"],
+                                      "description": row["description"], "kind": row["kind"],
                                       "reason": row["reason"], "evidenceIds": list(map(str, row["citations"]))}
                                      for row in requirements],
                     "dimensions": [{"id": str(row["dimension_id"]), "scoreId": str(row["score_id"]),
-                                    "rubric": row["rubric"], "status": row["status"],
+                                    "name": row["name"], "rubric": row["rubric"], "status": row["status"],
                                     "score": row["score"], "rationale": row["rationale"], "strengths": row["strengths"],
                                     "limitations": row["limitations"], "evidenceIds": list(map(str, row["citations"]))}
                                    for row in scores]}

@@ -120,8 +120,10 @@ class CommunicationService:
         with self.intake.transaction(actor.org_id) as conn:
             self.thread(conn, actor, thread_id)
             rows = conn.execute(
-                """SELECT * FROM recruitment.outbound_actions WHERE org_id=%s AND thread_id=%s
-                   ORDER BY id DESC LIMIT 100""", (actor.org_id, thread_id),
+                """SELECT o.*,a.decision AS approval_decision,t.id AS task_id FROM recruitment.outbound_actions o
+                   LEFT JOIN recruitment.outbound_approvals a ON (a.org_id,a.action_id)=(o.org_id,o.id)
+                   LEFT JOIN recruitment.agent_tasks t ON (t.org_id,t.outbound_action_id)=(o.org_id,o.id)
+                   WHERE o.org_id=%s AND o.thread_id=%s ORDER BY o.id DESC LIMIT 100""", (actor.org_id, thread_id),
             ).fetchall()
             return {"items": [self.draft_view(row) for row in rows], "nextCursor": None}
 
@@ -129,7 +131,8 @@ class CommunicationService:
     def draft_view(row):
         return {"id": str(row["id"]), "threadId": str(row["thread_id"]), "version": row["version"],
                 "mode": row["mode"], "recipient": row["recipient"], "body": row["body"],
-                "status": row["status"], "approvalId": str(row["approval_id"]) if row["approval_id"] else None}
+                "status": row["status"], "approvalId": str(row["approval_id"]) if row["approval_id"] else None,
+                "approvalDecision": row.get("approval_decision"), "taskId": str(row["task_id"]) if row.get("task_id") else None}
 
     def draft(self, actor, thread_id, key, payload):
         org_id = actor.org_id
@@ -570,13 +573,22 @@ class CommunicationService:
 
     def task(self, actor, task_id):
         with self.intake.transaction(actor.org_id) as conn:
-            row, _, _, _ = self.task_for_hr(conn, actor, task_id)
+            row, application, _, _ = self.task_for_hr(conn, actor, task_id)
             steps = conn.execute(
                 """SELECT step_key,attempt,operation,status,error_code,output_ref,started_at,finished_at
                    FROM recruitment.agent_task_steps WHERE org_id=%s AND task_id=%s ORDER BY started_at,step_key,attempt""",
                 (actor.org_id, task_id),
             ).fetchall()
+            transition = conn.execute(
+                """SELECT max(occurred_at) AS occurred_at FROM recruitment.audit_logs
+                   WHERE org_id=%s AND job_id=%s AND object_type='application' AND object_ref=%s
+                     AND action='agent_task_transition' AND after_values->>'id'=%s""",
+                (actor.org_id, application["job_id"], str(application["id"]), str(task_id)),
+            ).fetchone()["occurred_at"]
+            timestamps = [row["created_at"], transition]
+            timestamps.extend(step["finished_at"] or step["started_at"] for step in steps)
             return {"id": str(task_id), "status": row["status"], "version": row["generation"],
+                    "lastTransitionAt": max(value for value in timestamps if value is not None).isoformat(),
                     "kind": row["kind"], "errorCode": row["error_code"], "steps": [
                         {"key": step["step_key"], "attempt": step["attempt"], "operation": step["operation"],
                          "status": step["status"], "errorCode": step["error_code"], "outputRef": step["output_ref"],

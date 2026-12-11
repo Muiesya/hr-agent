@@ -8,6 +8,12 @@ const messages = {
   evaluation_config_required: "至少配置一项评分维度后才能发布。",
   manual_review_required: "需要先完成人工复核。",
   stale_privacy_notice: "资料处理说明已更新，请重新打开投递链接。",
+  invalid_request: "请检查填写内容后重试。",
+  idempotency_conflict: "此操作已使用不同的参数提交。请刷新后重试。",
+  evidence_unavailable: "原始证据已不可用。",
+  no_missing_evidence: "当前没有需要补充的证据。",
+  key_evidence_missing: "仍缺少关键证据，无法转入 HR 审核。",
+  approval_already_recorded: "此版本已有审批结果。请刷新后查看。",
 };
 
 export const byId = (id) => document.getElementById(id);
@@ -15,6 +21,14 @@ export const command = () => crypto.randomUUID();
 
 export function notice(message, error = false) {
   const node = byId("status");
+  const alert = byId("workflow-error");
+  if (alert) {
+    alert.hidden = !error;
+    alert.textContent = error ? message : "";
+    node.hidden = error;
+    node.textContent = error ? "" : message;
+    return;
+  }
   node.textContent = message;
   node.toggleAttribute("data-error", error);
 }
@@ -38,7 +52,7 @@ export async function api(path, token, { method = "GET", data, key, contentType 
   if (!response.ok) {
     const result = await response.json().catch(() => ({}));
     const code = result.error?.code;
-    throw Error(messages[code] || (code ? "操作未完成（" + code + "）" : "连接失败，请稍后重试。"));
+    throw Error(Object.hasOwn(messages, code) ? messages[code] : "操作未完成，请刷新或稍后重试。");
   }
   if (response.status === 204) return null;
   return response.json();
@@ -76,7 +90,7 @@ export async function uploadFiles(scope, token, files) {
 export function onSubmit(form, handler) {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const button = form.querySelector('button[type="submit"]');
+    const button = event.submitter || form.querySelector('button[type="submit"]');
     if (button) button.disabled = true;
     try {
       await handler(new FormData(form));

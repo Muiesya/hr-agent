@@ -317,7 +317,10 @@ def test_api_preserves_snapshot_and_traceable_references(evaluation_app):
     assert result["status"] == "complete"
     assert result["jobVersion"] == 1
     assert result["requirements"][0]["result"] == "met"
+    assert result["requirements"][0]["description"] == "Can work with Python"
+    assert result["requirements"][0]["kind"] == "required"
     assert result["dimensions"][0]["score"] == 80
+    assert result["dimensions"][0]["name"] == "Delivery"
     assert result["dimensions"][0]["rubric"] == "Evidence of prior Python work"
     evidence_id = result["dimensions"][0]["evidenceIds"][0]
     evidence = client.get(path.removesuffix("/evaluations") + f"/evidence/{evidence_id}", headers=headers).json()

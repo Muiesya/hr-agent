@@ -9,7 +9,7 @@ from urllib.request import urlopen
 import pytest
 
 from test_agent_tasks import mail_app
-from test_evaluation import evaluation_app
+from test_evaluation import FixtureModel, dimension, evaluation_app
 from test_hr_review import hr_app
 from test_ingest import make_docx
 from test_jobs_and_web import prepared_app
@@ -52,26 +52,50 @@ class Workbench:
         self.base = base
 
     def connect(self, org, token):
-        self.page.goto(self.base)
+        response = self.page.goto(self.base)
+        directives = response.headers["content-security-policy"]
+        assert all(value in directives for value in ("default-src 'self'", "object-src 'none'", "frame-ancestors 'none'"))
         self.page.get_by_label("组织 ID").fill(str(org))
         self.page.get_by_label("HR 访问凭证").fill(token)
         self.page.get_by_role("button", name="连接", exact=True).click()
 
-    def create_invite(self, title):
+    def create_invite(self, title, configure=None):
         from playwright.sync_api import expect
 
         self.page.get_by_role("button", name="新建").click()
         self.page.get_by_label("岗位名称").fill(title)
         self.page.get_by_label("岗位描述").fill("为平台团队开发可审计的交付流程。")
         self.page.get_by_label("硬性技能").fill("Python")
-        self.page.get_by_role("button", name="保存草稿").click()
+        if configure:
+            configure(self.page)
+        with self.page.expect_response(lambda reply: reply.url.endswith("/jobs") and reply.request.method == "POST") as saved:
+            self.page.get_by_role("button", name="保存草稿").click()
+        assert saved.value.ok, saved.value.text()
         expect(self.page.get_by_role("heading", name=title)).to_be_visible()
         self.page.get_by_role("button", name="发布草稿").click()
         expect(self.page.get_by_role("status")).to_have_text("岗位已发布。")
+        self.page.get_by_text("岗位更多操作", exact=True).click()
         self.page.get_by_role("button", name="生成投递链接").click()
         link = self.page.get_by_label("候选人投递链接")
         expect(link).to_have_value(re.compile(r"^http://127\.0\.0\.1:[0-9]+/apply/.*#invite="))
         return link.input_value()
+
+    def confirm_reason(self, reason):
+        from playwright.sync_api import expect
+
+        dialog = self.page.get_by_role("dialog")
+        dialog.get_by_label("操作理由").fill(reason)
+        dialog.get_by_role("button", name="确认操作").click()
+        expect(dialog).to_be_hidden()
+
+
+def monitor_browser(page, problems):
+    page.on("pageerror", lambda error: problems.append(str(error)))
+    page.on("requestfailed", lambda request: problems.append(f"{request.url}: {request.failure}"))
+    page.on("response", lambda response: problems.append(f"{response.status} {response.url}")
+            if "/api/v1/" in response.url and response.status >= 400 else None)
+    page.on("console", lambda event: problems.append(event.text)
+            if event.type == "error" and "Content Security Policy" in event.text else None)
 
 
 class ApplicationForm:
@@ -108,12 +132,15 @@ def test_browser_job_publication_and_mobile_application(prepared_app, tmp_path):
         browser = playwright.chromium.launch(executable_path=executable, headless=True)
         context = browser.new_context(viewport={"width": 1440, "height": 950})
         mobile_context = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+        problems = []
         try:
             desktop = context.new_page()
+            monitor_browser(desktop, problems)
             workbench = Workbench(desktop, url)
             workbench.connect(org, token)
             invitation = workbench.create_invite("平台工程师验收")
             mobile = mobile_context.new_page()
+            monitor_browser(mobile, problems)
             form = ApplicationForm(mobile)
             batch = form.submit(invitation)
             intake.process_batch(org, int(batch))
@@ -123,5 +150,182 @@ def test_browser_job_publication_and_mobile_application(prepared_app, tmp_path):
             expect(desktop.get_by_role("button", name=re.compile("Browser Casey"))).to_be_visible()
             desktop.screenshot(path=tmp_path / "workbench.png")
             mobile.screenshot(path=tmp_path / "candidate-form.png")
+            assert desktop.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            assert not problems, problems
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(os.environ.get("HR_AGENT_RUN_BROWSER") != "1", reason="set HR_AGENT_RUN_BROWSER=1")
+def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    class WorkbenchModel(FixtureModel):
+        def evaluate(self, payload):
+            evidence = payload["evidence"][0]
+            anchors = [{"id": evidence["id"], "quote": evidence["excerpt"]}]
+            return {"requirements": [
+                {"id": item["id"], "result": "unknown", "rationale": "需要补充依据", "citations": []}
+                for item in payload["requirements"]
+            ], "dimensions": [{**dimension(anchors), "id": item["id"]} for item in payload["dimensions"]]}
+
+    def configure(page):
+        page.get_by_label("最低薪资").fill("12000")
+        page.get_by_label("最高薪资").fill("18000")
+        page.get_by_label("反面排除词").fill("从未使用 Python")
+        page.get_by_label("匹配方式").select_option("token")
+        page.get_by_label("软性条件").fill("能编写交付文档")
+        page.get_by_label("加分条件").fill("有渠道联调经验")
+        page.get_by_label("维度权重").fill("0.5")
+        page.get_by_role("button", name="添加评分维度").click()
+        extra = page.get_by_role("group", name="评分维度", exact=True).filter(has=page.get_by_label("维度名称")).last
+        extra.get_by_label("维度名称").fill("交付质量")
+        expect(page.get_by_role("button", name="保存草稿")).to_be_disabled()
+        expect(page.get_by_role("alert")).to_contain_text("评分维度权重合计须为 100%")
+        extra.get_by_label("维度权重").fill("0.5")
+        extra.get_by_label("评分依据").fill("基于可追溯的交付证据评分")
+        expect(page.locator("#weight-total")).to_contain_text("权重合计 100%")
+
+    app, intake, org, token = prepared_app
+    _, evaluation, routing, _, _, _, _, _, _, _, _, _, _, _ = mail_app
+    evaluation.model = WorkbenchModel()
+    problems = []
+    with serve(app) as url, sync_playwright() as playwright:
+        executable = os.getenv("HR_AGENT_BROWSER_EXECUTABLE")
+        browser = playwright.chromium.launch(executable_path=executable, headless=True)
+        desktop_context = browser.new_context(viewport={"width": 1440, "height": 950})
+        mobile_context = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+        try:
+            desktop = desktop_context.new_page()
+            monitor_browser(desktop, problems)
+            workbench = Workbench(desktop, url)
+            workbench.connect(org, token)
+            invitation = workbench.create_invite("工作台验收岗位", configure)
+            desktop.get_by_role("button", name="新增草稿", exact=True).click()
+            expect(desktop.get_by_label("最低薪资")).to_have_value("12000")
+            expect(desktop.get_by_label("反面排除词")).to_have_value("从未使用 Python")
+            expect(desktop.get_by_label("匹配方式")).to_have_value("token")
+            expect(desktop.get_by_label("维度名称").last).to_have_value("交付质量")
+            desktop.get_by_role("dialog").get_by_role("button", name="关闭", exact=True).click()
+            mobile = mobile_context.new_page()
+            monitor_browser(mobile, problems)
+            batch_id = int(ApplicationForm(mobile).submit(invitation))
+            intake.process_batch(org, batch_id)
+            with intake.transaction(org) as conn:
+                application = conn.execute(
+                    "SELECT application_id FROM recruitment.intake_files WHERE (org_id,batch_id)=(%s,%s)", (org, batch_id),
+                ).fetchone()["application_id"]
+                conn.execute("INSERT INTO recruitment.verification_requests (org_id,application_id,question_key,question) "
+                             "VALUES (%s,%s,'browser-check','能否参加样例验证？')", (org, application))
+
+            routes = desktop.get_by_role("group", name="分流筛选")
+            states = desktop.get_by_role("group", name="状态筛选")
+            routes.get_by_role("button", name="待补充信息", exact=True).click()
+            expect(routes.get_by_role("button", name="待补充信息", exact=True)).to_have_attribute("aria-pressed", "true")
+            expect(desktop).to_have_url(re.compile(r"\?route=needs_info$"))
+            expect(desktop.get_by_text("没有符合筛选条件的候选人。")).to_be_visible()
+            desktop.get_by_role("button", name="清除筛选").click()
+            states.get_by_role("button", name="处理中", exact=True).click()
+            expect(desktop).to_have_url(re.compile(r"\?status=active$"))
+            desktop.get_by_role("button", name=re.compile("Browser Casey")).click()
+            desktop.get_by_text("人工验证与待验证问题", exact=True).click()
+            expect(desktop.get_by_text("能否参加样例验证？")).to_be_visible()
+            desktop.get_by_role("button", name="标记拒绝测试").click()
+            workbench.confirm_reason("已确认候选人拒绝测试")
+            expect(desktop.get_by_text("拒绝测试 · 暂无回复")).to_be_visible()
+            desktop.get_by_label("人工证据原文").fill("电话核实了交付事实")
+            literal = '<img src="/not-an-asset" onerror="alert(1)">'
+            desktop.get_by_label("验证说明").fill(literal)
+            desktop.get_by_role("button", name="录入人工证据").click()
+            expect(desktop.get_by_role("status")).to_contain_text("人工证据已录入")
+            desktop.get_by_text("更多候选人操作", exact=True).click()
+            with desktop.expect_response(lambda reply: reply.url.endswith("/evaluations") and reply.request.method == "POST") as accepted:
+                desktop.get_by_role("button", name="发起评估").click()
+            run_id = int(accepted.value.json()["runId"])
+            expect(desktop.get_by_role("status")).to_contain_text("评估已提交")
+            evaluation.process(org, run_id)
+            assert routing.route_run(org, run_id)["route"] == "hr_review"
+            desktop.get_by_role("button", name="刷新", exact=True).click()
+            requirement = desktop.get_by_role("article").filter(has=desktop.get_by_role("heading", name="Python", exact=True))
+            expect(requirement.get_by_text("硬性条件", exact=True)).to_be_visible()
+            expect(requirement.get_by_text("满足", exact=True)).to_be_visible()
+            evidence = requirement.get_by_role("button", name=re.compile("查看证据"))
+            evidence.click()
+            drawer = desktop.get_by_role("complementary", name="证据原文")
+            expect(drawer.get_by_role("blockquote")).to_have_text("Python")
+            expect(desktop.get_by_text("2/2 维度有据")).to_be_visible()
+            desktop.keyboard.press("Escape")
+            expect(drawer).to_be_hidden()
+            expect(evidence).to_be_focused()
+            expect(desktop.get_by_role("heading", name="交付质量")).to_be_visible()
+            desktop.get_by_text("分流历史与覆盖", exact=True).click()
+            desktop.get_by_label("分流理由").fill("补充候选人情况已核实")
+            desktop.get_by_role("button", name="覆盖当前分流").click()
+            expect(desktop.get_by_role("status")).to_contain_text("分流已更新")
+            routes.get_by_role("button", name="HR 审核", exact=True).click()
+            expect(desktop.get_by_role("button", name=re.compile("Browser Casey.*HR 审核"))).to_be_visible()
+
+            desktop.get_by_label("意向", exact=True).check()
+            desktop.get_by_label("到岗时间", exact=True).check()
+            desktop.get_by_role("button", name="打开会话").click()
+            desktop.get_by_label("收件邮箱").fill("browser-casey@example.invalid")
+            desktop.get_by_label("首次联系正文").fill("您好，想确认您的入职安排。")
+            desktop.get_by_role("button", name="保存首次联系草稿").click()
+            desktop.get_by_role("button", name="驳回此版本").click()
+            workbench.confirm_reason("需要调整措辞")
+            expect(desktop.get_by_text("草稿 · 已驳回", exact=True)).to_be_visible()
+            desktop.get_by_role("button", name="修订草稿").click()
+            desktop.get_by_label("首次联系正文").fill("您好，请问您方便讨论岗位安排吗？")
+            desktop.get_by_role("button", name="保存修订草稿").click()
+            desktop.get_by_role("button", name="批准此版本").click()
+            desktop.get_by_role("button", name="查询任务状态").click()
+            expect(desktop.get_by_text(re.compile(r"^任务 \d+ · 排队中$"))).to_be_visible()
+            expect(desktop.get_by_role("button", name="恢复", exact=True)).to_be_disabled()
+            expect(desktop.get_by_text(re.compile(r"^最近状态变更 · .+"))).to_be_visible()
+            desktop.get_by_role("button", name="暂停", exact=True).click()
+            workbench.confirm_reason("暂缓外联")
+            expect(desktop.get_by_text(re.compile(r"^任务 \d+ · 已暂停$"))).to_be_visible()
+            desktop.get_by_role("button", name="恢复", exact=True).click()
+            workbench.confirm_reason("重新排队")
+            expect(desktop.get_by_text(re.compile(r"^任务 \d+ · 排队中$"))).to_be_visible()
+            desktop.get_by_role("button", name="取消", exact=True).click()
+            workbench.confirm_reason("改由 HR 联系")
+            expect(desktop.get_by_text(re.compile(r"^任务 \d+ · 已取消$"))).to_be_visible()
+
+            desktop.get_by_role("form", name="评估复核").get_by_label("理由", exact=True).fill("证据支持评分")
+            desktop.get_by_role("button", name="保存复核").click()
+            expect(desktop.get_by_role("status")).to_have_text("复核已记录。")
+            desktop.get_by_role("form", name="招聘决定").get_by_label("理由", exact=True).fill("进入人工面试")
+            desktop.get_by_role("button", name="保存决定").click()
+            expect(desktop.get_by_role("status")).to_have_text("决定已记录。")
+            states.get_by_role("button", name="已决策", exact=True).click()
+            expect(desktop.get_by_role("button", name=re.compile("Browser Casey.*已决策"))).to_be_visible()
+
+            mobile_hr = mobile_context.new_page()
+            monitor_browser(mobile_hr, problems)
+            Workbench(mobile_hr, url + "/?route=hr_review&status=decided").connect(org, token)
+            mobile_hr.get_by_role("button", name="工作台验收岗位", exact=True).click()
+            expect(mobile_hr.get_by_role("group", name="状态筛选").get_by_role("button", name="已决策", exact=True)
+                   ).to_have_attribute("aria-pressed", "true")
+            mobile_hr.get_by_role("button", name=re.compile("Browser Casey")).click()
+            expect(mobile_hr.get_by_role("heading", name="交付质量")).to_be_visible()
+            assert mobile_hr.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+            assert desktop.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+            desktop.get_by_role("button", name="关闭岗位", exact=True).click()
+            expect(desktop.get_by_role("dialog").get_by_text("当前状态为招聘中。关闭后停止接收新投递。")).to_be_visible()
+            workbench.confirm_reason("岗位已招满")
+            expect(desktop.get_by_role("status")).to_have_text("岗位已关闭。")
+            desktop.get_by_text("操作审计记录", exact=True).click()
+            expect(desktop.get_by_role("columnheader", name="操作者")).to_be_visible()
+            expect(desktop.get_by_text("岗位已招满", exact=True)).to_be_visible()
+            expect(desktop.get_by_text(literal, exact=True)).to_be_visible()
+            mobile_hr.get_by_text("操作审计记录", exact=True).click()
+            expect(mobile_hr.get_by_text("进入人工面试", exact=True)).to_be_visible()
+            assert mobile_hr.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+            assert desktop.locator('img[src="/not-an-asset"]').count() == 0
+            assert desktop.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            desktop.screenshot(path=tmp_path / "workbench-audit.png")
+            mobile_hr.screenshot(path=tmp_path / "workbench-mobile.png")
+            assert not problems, problems
         finally:
             browser.close()

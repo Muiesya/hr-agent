@@ -9,7 +9,7 @@ const statuses = {
 };
 const results = { met: "满足", unmet: "不满足", conflict: "争议", unknown: "待验证", scored: "已评分" };
 const kinds = { required: "硬性条件", preferred: "软性条件", bonus: "加分条件" };
-const reviewNames = { confirm: "确认", revise: "修订", reject: "驳回" };
+const advanceReason = "HR 评审后推进面试";
 const reasonNames = {
   no_published_deterministic_rule: "此条件未配置确定性规则。",
   no_explicit_rule_match: "现有材料未命中规则，需要继续核实。",
@@ -348,12 +348,13 @@ function renderEvaluation(state) {
   const latestCompleted = state.history.find((run) => run.status === "complete");
   const canReview = evaluation?.status === "complete" && state.item.status === "active" &&
     evaluation.runId === state.item.currentRunId && evaluation.runId === latestCompleted?.runId;
-  const reviews = state.item.reviews.filter((item) => item.runId === evaluation?.runId && item.decision !== "reject");
-  byId("review-form").hidden = !canReview;
-  byId("decision-form").hidden = !canReview || !reviews.length;
-  byId("save-decision").hidden = byId("decision-form").hidden;
-  byId("decision-form").elements.reviewId.replaceChildren(...reviews.map((item) =>
-    option((reviewNames[item.decision] || "复核") + " · " + item.reason, item.id)));
+  // Application reviews arrive newest first, including rejected reviews.
+  state.latestReview = state.item.reviews.find((item) => item.runId === evaluation?.runId);
+  const rejected = state.latestReview?.decision === "reject";
+  byId("review-panel").hidden = !canReview;
+  byId("review-panel").open = false;
+  byId("review-warning").hidden = !canReview || !rejected;
+  byId("decision-form").hidden = !canReview || rejected;
   if (evaluation?.errorCode) {
     const err = node("p", "评估错误 · " + evaluation.errorCode, "notice");
     err.setAttribute("data-error", "");
@@ -1148,15 +1149,40 @@ onSubmit(reviewForm, async (data) => {
   await refreshCandidate(state);
   notice("复核已记录。", false, "success");
 });
-onSubmit(byId("decision-form"), async (data) => {
+const decisionForm = byId("decision-form");
+decisionForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (decisionForm.hidden || decisionForm.inert || !event.submitter) return;
   const state = candidate;
-  await post(state.work.session, applicationPath(state) + "/decisions", {
-    runId: state.evaluation.runId, reviewId: data.get("reviewId"), expectedVersion: state.item.version,
-    decision: data.get("decision"), reason: data.get("reason"),
-  });
-  if (state === candidate) byId("decision-form").reset();
-  await refreshCandidate(state);
-  notice("决定已记录。", false, "success");
+  const decision = event.submitter.value;
+  const reason = decisionForm.elements.reason.value.trim() || (decision === "advance" ? advanceReason : "");
+  if (!reason) {
+    notice("暂缓考虑或不合适必须填写理由。", true);
+    decisionForm.elements.reason.focus();
+    return;
+  }
+  const { runId } = state.evaluation;
+  const { session } = state.work;
+  const path = applicationPath(state);
+  let review = state.latestReview;
+  let expectedVersion = state.item.version;
+  decisionForm.inert = reviewForm.inert = true;
+  try {
+    if (!review) {
+      review = await post(session, path + "/reviews", { runId, decision: "confirm", reason });
+      expectedVersion += 1;
+    }
+    try {
+      await post(session, path + "/decisions", { runId, reviewId: review.id, expectedVersion, decision, reason });
+    } finally {
+      await refreshCandidate(state);
+    }
+    notice("决定已记录。", false, "success");
+  } catch (error) {
+    notice(error.message, true);
+  } finally {
+    decisionForm.inert = reviewForm.inert = false;
+  }
 });
 onSubmit(byId("thread-form"), async (data) => {
   const state = candidate;

@@ -148,7 +148,6 @@
                 <p id="candidate-id" class="secondary"></p>
               </div>
               <div class="actions">
-                <button id="save-decision" type="submit" form="decision-form" hidden>保存决定</button>
                 <details id="candidate-actions" class="action-menu">
                   <summary>更多候选人操作</summary>
                   <div class="action-menu-panel">
@@ -178,56 +177,53 @@
             </div>
             <div id="evaluation" class="evidence-grid"></div>
             <div class="decision-grid">
-              <form id="review-form" aria-labelledby="review-title">
-                <h3 id="review-title">评估复核</h3>
-                <div class="field-group">
-                  <label for="review-outcome">复核结果</label>
-                  <select id="review-outcome" name="outcome">
-                    <option value="confirm">确认</option>
-                    <option value="revise">修订</option>
-                    <option value="reject">驳回</option>
-                  </select>
-                </div>
-                <fieldset id="revision-inputs" hidden>
-                  <legend>修改评分</legend>
-                  <div class="field-group">
-                    <label for="review-score-id">评分维度</label>
-                    <select id="review-score-id" name="scoreId"></select>
-                  </div>
-                  <div class="field-group">
-                    <label for="review-evidence-id">证据</label>
-                    <select id="review-evidence-id" name="evidenceId"></select>
-                  </div>
-                  <div class="field-group">
-                    <label for="review-score">新分数</label>
-                    <input id="review-score" type="number" name="score" min="0" max="100" step="0.1">
-                  </div>
-                </fieldset>
-                <div class="field-group">
-                  <label for="review-reason">理由</label>
-                  <textarea id="review-reason" name="reason" rows="2" required></textarea>
-                </div>
-                <button type="submit" class="outline">保存复核</button>
-              </form>
               <form id="decision-form" aria-labelledby="decision-title">
                 <h3 id="decision-title">招聘决定</h3>
                 <div class="field-group">
-                  <label for="decision-review-id">选择复核记录</label>
-                  <select id="decision-review-id" name="reviewId" required></select>
+                  <label for="decision-reason">理由（推进选填，暂缓或不合适必填）</label>
+                  <textarea id="decision-reason" name="reason" rows="2"></textarea>
                 </div>
-                <div class="field-group">
-                  <label for="decision-next">下一步</label>
-                  <select id="decision-next" name="decision">
-                    <option value="advance">推进</option>
-                    <option value="hold">暂缓</option>
-                    <option value="close">结束</option>
-                  </select>
-                </div>
-                <div class="field-group">
-                  <label for="decision-reason">理由</label>
-                  <textarea id="decision-reason" name="reason" rows="2" required></textarea>
+                <div class="decision-actions">
+                  <button type="submit" value="advance">推进到面试</button>
+                  <button type="submit" value="hold" class="outline">暂缓考虑</button>
+                  <button type="submit" value="close" class="outline">不合适</button>
                 </div>
               </form>
+              <p id="review-warning" hidden>当前评估已退回，请展开「改分 / 退回重核」重新确认或改分。</p>
+              <details id="review-panel" class="workbench-detail">
+                <summary>改分 / 退回重核</summary>
+                <form id="review-form" aria-labelledby="review-title">
+                  <h3 id="review-title">评估复核</h3>
+                  <div class="field-group">
+                    <label for="review-outcome">复核结果</label>
+                    <select id="review-outcome" name="outcome">
+                      <option value="confirm">确认</option>
+                      <option value="revise">修订</option>
+                      <option value="reject">驳回</option>
+                    </select>
+                  </div>
+                  <fieldset id="revision-inputs" hidden>
+                    <legend>修改评分</legend>
+                    <div class="field-group">
+                      <label for="review-score-id">评分维度</label>
+                      <select id="review-score-id" name="scoreId"></select>
+                    </div>
+                    <div class="field-group">
+                      <label for="review-evidence-id">证据</label>
+                      <select id="review-evidence-id" name="evidenceId"></select>
+                    </div>
+                    <div class="field-group">
+                      <label for="review-score">新分数</label>
+                      <input id="review-score" type="number" name="score" min="0" max="100" step="0.1">
+                    </div>
+                  </fieldset>
+                  <div class="field-group">
+                    <label for="review-reason">理由</label>
+                    <textarea id="review-reason" name="reason" rows="2" required></textarea>
+                  </div>
+                  <button type="submit" class="outline">保存复核</button>
+                </form>
+              </details>
             </div>
             <details class="workbench-detail" id="routing-panel">
               <summary>分流历史与覆盖</summary>

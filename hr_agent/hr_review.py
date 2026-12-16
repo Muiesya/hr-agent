@@ -275,9 +275,16 @@ class HRReviewService:
                    ORDER BY id DESC LIMIT 1""",
                 (org_id, application_id, run_id, review_id, review_id),
             ).fetchone()
+            if not review and review_id is not None:
+                raise IntakeError(404, "resource_not_found")
+            if payload["decision"] == "advance" and (
+                current["route"] != "hr_review" or (review and review["decision"] == "reject")
+            ):
+                raise IntakeError(409, "manual_review_required")
+            previous = self.latest_decision(conn, org_id, application_id)
+            if previous and previous["decision"] in ("advance", "close"):
+                raise IntakeError(409, "invalid_transition")
             if not review:
-                if review_id is not None:
-                    raise IntakeError(404, "resource_not_found")
                 reason = payload.get("confirmReviewReason") or "HR 评审后确认评估"
                 review = conn.execute(
                     """INSERT INTO recruitment.evaluation_reviews
@@ -290,13 +297,6 @@ class HRReviewService:
                 audit(conn, org_id, run["job_id"], reviewer, application_id, "evaluation_review",
                       reason, {"runId": str(run_id), "scores": []}, self.review_details(conn, review))
             review_id = review["id"]
-            if payload["decision"] == "advance" and (
-                current["route"] != "hr_review" or review["decision"] == "reject"
-            ):
-                raise IntakeError(409, "manual_review_required")
-            previous = self.latest_decision(conn, org_id, application_id)
-            if previous and previous["decision"] in ("advance", "close"):
-                raise IntakeError(409, "invalid_transition")
             row = conn.execute(
                 """INSERT INTO recruitment.application_decisions(org_id,application_id,run_id,review_id,
                    reviewer_id,request_key,decision,reason,request_fingerprint)

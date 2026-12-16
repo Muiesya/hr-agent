@@ -419,7 +419,9 @@ class IntakeService:
             self.authorize(conn, actor, job_id=job_id)
             rows = conn.execute(
                 """WITH page AS (
-                     SELECT a.org_id,a.job_id,a.id,a.candidate_id,c.display_name,min(f.error_code) AS reason
+                     SELECT a.org_id,a.job_id,a.id,a.candidate_id,c.display_name,
+                            CASE WHEN bool_or(f.error_code='identity_conflict') THEN 'identity_conflict'
+                                 ELSE 'possible_duplicate' END AS reason
                      FROM recruitment.applications a
                      JOIN recruitment.candidates c ON (c.org_id,c.id)=(a.org_id,a.candidate_id)
                      JOIN recruitment.intake_files f ON (f.org_id,f.job_id,f.application_id)=(a.org_id,a.job_id,a.id)

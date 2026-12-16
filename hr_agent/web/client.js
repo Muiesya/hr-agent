@@ -6,7 +6,7 @@ const messages = {
   unsupported_format: "请选择 PDF 或 DOCX 简历。",
   file_too_large: "文件超过 10 MB。",
   evaluation_config_required: "至少配置一项评分维度后才能发布。",
-  manual_review_required: "请在「改分与复核」区核实硬条件或材料冲突。",
+  manual_review_required: "请先核实材料并按需重评，确认评估获认可且申请已进入「资料齐备·待决定」队列后再推进。",
   stale_privacy_notice: "资料处理说明已更新，请重新打开投递链接。",
   invalid_request: "请检查填写内容后重试。",
   idempotency_conflict: "此操作已使用不同的参数提交。请刷新后重试。",

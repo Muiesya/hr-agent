@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from db_grants import lock_runtime_grants
 from hr_agent.communication import CommunicationService, MailOutcome
 from test_evaluation import evaluation_app
 from test_routing import routing_app
@@ -56,6 +57,7 @@ def mail_app(hr_app):
     dsn = os.environ["HR_AGENT_TEST_DSN"]
     runtime_role = conninfo_to_dict(intake.dsn)["options"].removeprefix("-c role=")
     with psycopg.connect(dsn) as connection:
+        lock_runtime_grants(connection)
         grants = Path(__file__).resolve().parents[1] / "database" / "roles" / "agent_runtime.sql"
         connection.execute(grants.read_text(encoding="utf-8").replace(
             ':"intake_role"', sql.Identifier(runtime_role).as_string(connection),

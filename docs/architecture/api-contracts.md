@@ -83,7 +83,7 @@
 {"items":[{"applicationId":"42","sourceCandidateId":"17","sourceName":"李明","reasonCode":"possible_duplicate","suggestedTargets":[{"candidateId":"12","displayName":"李明"}]}],"nextCursor":"42"}
 ```
 
-同一申请只出现一次，多个文件同时命中时优先显示 `identity_conflict`，其次为 `possible_duplicate`。本岗位已有归并或拒绝复核事件的双方不再列为来源。来源和目标均限本岗位未归并且候选人和申请均未开始擦除的记录。建议目标排除本人，同名优先，再按候选人 ID 升序取最多 10 人，可为空数组。查询不写审计。
+同一申请只出现一次，多个文件同时命中时优先显示 `identity_conflict`，其次为 `possible_duplicate`。本岗位已有归并或拒绝复核事件的双方不再列为来源。来源和目标均限本岗位未归并且候选人和申请均未开始擦除的记录。`suggestedTargets` 是排除本人的同岗位候选集，同名优先，不足时按候选人 ID 升序补足，最多 10 人，可为空数组。前端不得将建议目标标为「确认为重复」。查询不写审计。
 
 `GET /api/v1/organizations/{orgId}/jobs/{jobId}/applications/{applicationId}` 无查询参数。原详情字段保持不变，响应示例节选如下。
 
@@ -91,7 +91,7 @@
 {"id":"42","jobId":"8","candidateId":"17","displayName":"李明","contactEmail":"li@example.org"}
 ```
 
-可选字段 `contactEmail` 仅取同组织、同岗位、同申请文件关联的 `form` 批次中唯一的 `contact.email`。邮箱缺失、格式无效、存在不同值、候选人或申请已开始擦除时返回 null。不会从简历、其他岗位或归并关系补全邮箱。
+可选字段 `contactEmail` 仅取同组织、同岗位、同申请文件关联的 `form` 批次中唯一的 `contact.email`。邮箱去重区分大小写，两份表单的邮箱仅大小写不同也返回 null。邮箱缺失、格式无效、存在不同值、候选人或申请已开始擦除时返回 null。不会从简历、其他岗位或归并关系补全邮箱。
 
 ## 投递及入站
 
@@ -112,7 +112,7 @@
 | Job / JobVersion | Job 给出 id、status、currentVersion、draftVersion。版本给出 version、publicationStatus、title、jd、openings、salaryRange、requirements、dimensions。要求含 id、kind（required/preferred/bonus）、description、keyEvidence，确定性硬条件还含 accept、reject、fields 和可选 matchMode（exact、token、context，缺省 exact）。维度含 id、name、rubric、weight |
 | FileDeclaration / UploadedFile | FileDeclaration 逐项给 filename、mediaType、sizeBytes。UploadedFile 给 fileId、contentDigest。文件 ID 由上传会话发放。初版接收 PDF 与 DOCX，其他 Word 格式需经解析器验证后开放 |
 | UploadSession / IntakeReceipt | UploadSession 给 id、expiresAt、uploads，每项含 fileId、uploadUrl、requiredHeaders。IntakeReceipt 给 id、status，HR 可见文件级 fileId、status、applicationId?、errorCode? |
-| CandidateCard / Application | 档案给 candidateId、displayName、authorizedResumeIds。申请给 id、jobId、candidateId、version、status、activeRoute、currentRunId? |
+| CandidateCard / Application | 档案给 candidateId、displayName、authorizedResumeIds。申请给 id、jobId、candidateId、version、status、activeRoute、currentRunId?、contactEmail? |
 | Evaluation / Evidence | Evaluation 给 runId、jobVersion、status、evaluatorVersion、errorCode?、requirements（id、result、reason、evidenceIds）、dimensions（id、status、score、rationale、limitations、evidenceIds）。Evidence 给 id、sourceType、sourceVersion、confidence、locator、excerpt、questionId?、responseRound?。分数为 0 到 100 或未知时为 null |
 | RoutingDecision / EvaluationReview | 分流给 decisionId、runId、ruleVersion、route、reason、supersedesId?。复核给 reviewId、runId、reviewerId、decision、reason。scoreRevisions 每项含 scoreId、revisedScore、evidenceId、reason |
 | RecommendationBatch / ApplicationDecision | 批次给 batchId、jobVersion、items、nextCursor，推荐项含 applicationId、runId、rank、evidenceIds、risks、unknowns。推进决定给 decisionId、runId、reviewId、decision（advance/hold/close）、decidedAt |
@@ -120,7 +120,7 @@
 | Approval / Takeover / Task | Approval 含 id、actionId、version、decision（approved/denied）、decidedAt。Takeover 含 threadId、version、alreadyDispatchedActionIds。Task 含 id、status、version、lastTransitionAt、kind、errorCode?、steps（key、attempt、operation?、status、errorCode?、outputRef?、durationMs?） |
 | 其余输出 | MergeReview 含 id、decision、reviewerId。Withdrawal 含 id、applicationId、withdrawnAt。DownloadGrant 含 url、expiresAt。TaskAccepted 含 taskId、statusUrl。AuditEvent 含 id、actorId?、objectType、objectId、action、reason、occurredAt |
 
-招聘决定须提供非空 reason（含 hold、close）。省略 reviewId 时复用当前 runId 最新复核。最新为 reject 时不覆盖，advance 返回 409 manual_review_required，hold、close 仍可引用该复核。没有复核时以 confirmReviewReason（1–2000 字，默认「HR 评审后确认评估」）创建 confirm。复核与决定分别审计，在同一事务提交或回滚，申请版本仅加一。响应仍含实际 reviewId。显式指定 reviewId 且未提供新字段时沿用原指纹与行为。同键同请求重放返回原结果，变更请求返回 409 idempotency_conflict。版本过期、非法状态转换分别返回 409 stale_version、invalid_transition，越权返回 404 resource_not_found。
+招聘决定须提供非空 reason（含 hold、close）。省略 reviewId 时复用当前 runId 最新复核。最新为 reject 时不覆盖，advance 返回 409 manual_review_required，hold、close 仍可引用该复核。没有复核时以 confirmReviewReason（1–2000 字，默认「HR 评审后确认评估」）创建 confirm。已有复核或显式指定 reviewId 时，confirmReviewReason 不改变复核记录，但仍计入请求指纹。复核与决定分别审计，在同一事务提交或回滚，申请版本仅加一。响应仍含实际 reviewId。显式指定 reviewId 且未提供新字段时沿用原指纹与行为。同键同请求重放返回原结果，变更请求返回 409 idempotency_conflict。版本过期、非法状态转换分别返回 409 stale_version、invalid_transition，越权返回 404 resource_not_found。
 
 分流路由为 `hr_review`、`needs_info`、`manual_review`。条件为 `met`、`unmet`、`unknown`、`conflict`。任务为 `queued`、`running`、`paused`、`succeeded`、`failed`、`cancelled`。出站为 `draft`、`dispatching`、`unknown`、`sent`、`failed`、`cancelled`。任务转换命令为 `pause`、`resume`、`cancel`。
 
@@ -143,7 +143,7 @@
 | 401 | authentication_required | 重新验证身份 |
 | 403 | operation_forbidden | 停止操作，当前可见对象仍受权限约束 |
 | 404 | resource_not_found | 对象不存在或不可见 |
-| 409 | stale_version / idempotency_conflict / invalid_transition / approval_required / dispatch_unknown | 刷新或转人工核对。重复原请求应继续使用原键 |
+| 409 | stale_version / idempotency_conflict / invalid_transition / manual_review_required / approval_required / dispatch_unknown | 刷新或转人工核对。重复原请求应继续使用原键 |
 | 410 | evidence_unavailable | 显示原证据已失效，保留可访问的评估摘要 |
 | 413 | file_too_large | 更换符合大小限制的文件 |
 | 415 | unsupported_format | 更换支持的文件格式 |

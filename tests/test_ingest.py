@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from docx import Document
 
+from db_grants import lock_runtime_grants
 from hr_agent.resume import DOCX, PDF, parse_resume
 
 
@@ -163,6 +164,7 @@ def live_ingest(tmp_path):
     role = "intake_test_" + suffix
     codec = TokenCodec(b"test-signing-key-with-32-bytes-0000")
     with psycopg.connect(dsn) as conn:
+        lock_runtime_grants(conn)
         conn.execute(sql.SQL("CREATE ROLE {} NOLOGIN").format(sql.Identifier(role)))
         grants = Path(__file__).resolve().parents[1] / "database" / "roles" / "intake_runtime.sql"
         conn.execute(grants.read_text(encoding="utf-8").replace(':"intake_role"', sql.Identifier(role).as_string(conn)))

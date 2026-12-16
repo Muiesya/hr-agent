@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from db_grants import lock_runtime_grants
 from hr_agent.jobs import JobService
 
 from test_agent_tasks import mail_app
@@ -23,6 +24,7 @@ def prepared_app(mail_app):
     intake, evaluation, routing, review, codec, _, token, org, _, _, _, _, _, communications = mail_app
     runtime_role = conninfo_to_dict(intake.dsn)["options"].removeprefix("-c role=")
     with psycopg.connect(os.environ["HR_AGENT_TEST_DSN"]) as connection:
+        lock_runtime_grants(connection)
         grants = Path(__file__).resolve().parents[1] / "database" / "roles" / "jobs_runtime.sql"
         connection.execute(grants.read_text(encoding="utf-8").replace(
             ':"intake_role"', sql.Identifier(runtime_role).as_string(connection),

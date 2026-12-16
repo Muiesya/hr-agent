@@ -9,6 +9,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from db_grants import lock_runtime_grants
 from hr_agent.evaluation_rules import Evidence, EvaluationError, determine_hard, validate_model
 from hr_agent.model_gateway import MAX_RESPONSE_BYTES, EvaluationGateway, NoRedirect
 
@@ -243,6 +244,7 @@ def evaluation_app(tmp_path):
     role = "eval_test_" + subject
     codec = TokenCodec(b"test-signing-key-with-32-bytes-0000")
     with psycopg.connect(dsn) as connection:
+        lock_runtime_grants(connection)
         connection.execute(sql.SQL("CREATE ROLE {} NOLOGIN").format(sql.Identifier(role)))
         for filename in ("intake_runtime.sql", "evaluation_runtime.sql"):
             grants = Path(__file__).resolve().parents[1] / "database" / "roles" / filename

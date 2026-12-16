@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
+from db_grants import lock_runtime_grants
 from hr_agent.api import create_app
 from hr_agent.erasure import ErasureService
 from hr_agent.jobs import JobService
@@ -29,6 +30,7 @@ def governance(mail_app):
     scripts = Path(__file__).resolve().parents[1] / "database" / "roles"
     hr_role = conninfo_to_dict(intake.dsn)["options"].removeprefix("-c role=")
     with psycopg.connect(dsn) as conn:
+        lock_runtime_grants(conn)
         conn.execute(sql.SQL("CREATE ROLE {} NOLOGIN").format(sql.Identifier(governance_role)))
         for name, variable, role in [("admin_runtime.sql", "admin_role", governance_role),
                                      ("jobs_runtime.sql", "intake_role", hr_role)]:

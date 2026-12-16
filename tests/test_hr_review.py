@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import pytest
 
+from db_grants import lock_runtime_grants
 from hr_agent.hr_review import HRReviewService, rank_scores
 from hr_agent.ingest import fingerprint
 from test_evaluation import evaluation_app
@@ -28,6 +29,7 @@ def hr_app(routing_app):
     intake, evaluation, routing, codec, actor, token, org, application, dsn = routing_app
     runtime_role = conninfo_to_dict(intake.dsn)["options"].removeprefix("-c role=")
     with psycopg.connect(dsn) as connection:
+        lock_runtime_grants(connection)
         grants = Path(__file__).resolve().parents[1] / "database" / "roles" / "hr_runtime.sql"
         connection.execute(grants.read_text(encoding="utf-8").replace(
             ':"intake_role"', sql.Identifier(runtime_role).as_string(connection),
@@ -274,6 +276,7 @@ def test_implicit_decision(hr_app, verification_api, history):
 
     for action in ("hold", "close"):
         assert post(decision=action, reason="").status_code == 400
+    assert post(confirmReviewReason="   ").status_code == 400
     stale = post(expectedVersion=version - 1)
     assert stale.status_code == 409 and stale.json()["error"]["code"] == "stale_version"
     result = post()
@@ -333,3 +336,22 @@ def test_implicit_decision_rolls_back_on_audit_failure(hr_app, monkeypatch):
     with intake.transaction(org) as conn:
         assert conn.execute("SELECT reason FROM recruitment.evaluation_reviews WHERE run_id=%s",
                             (int(run),)).fetchone()["reason"] == "Verified manually"
+
+
+def test_implicit_advance_requires_hr_queue(hr_app, verification_api):
+    _, evaluation, routing, _, _, actor, _, org, _, application, _ = hr_app
+    client, url, auth = verification_api
+    run = evaluation.create(actor, application, 1, 1, "run")["runId"]
+    evaluation.process(org, int(run))
+    route = routing.route_run(org, int(run))
+    response = client.post(url + "/routing-decisions", headers={**auth, "Idempotency-Key": "override"},
+                           json={"runId": str(run), "previousDecisionId": route["id"], "expectedVersion": 2,
+                                 "route": "manual_review", "reason": "Check materials"})
+    assert response.status_code == 201
+    response = client.post(url + "/decisions", headers={**auth, "Idempotency-Key": "advance"},
+                           json={"runId": str(run), "expectedVersion": 3, "decision": "advance", "reason": "Proceed"})
+    assert response.status_code == 409 and response.json()["error"]["code"] == "manual_review_required"
+    with hr_app[0].transaction(org) as conn:
+        assert conn.execute("SELECT revision FROM recruitment.applications WHERE id=%s",
+                            (application,)).fetchone()["revision"] == 3
+        assert not conn.execute("SELECT id FROM recruitment.evaluation_reviews WHERE run_id=%s", (int(run),)).fetchall()

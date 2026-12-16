@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
+from db_grants import lock_runtime_grants
 from hr_agent.api import create_app
 from hr_agent.erasure import CleanupError, ErasureExecutor, ErasureService
 from hr_agent.evaluation_rules import EvaluationError
@@ -40,6 +41,7 @@ def test_retention_admin_queue_and_operator_cleanup(mail_app, monkeypatch):
     roles = {"admin": "rt_admin_" + uuid4().hex, "erasure": "rt_erasure_" + uuid4().hex}
     directory = Path(__file__).resolve().parents[1] / "database" / "roles"
     with psycopg.connect(database) as conn:
+        lock_runtime_grants(conn)
         for name, filename in (("admin", "admin_runtime.sql"), ("erasure", "erasure_operator.sql")):
             conn.execute(sql.SQL("CREATE ROLE {} NOLOGIN").format(sql.Identifier(roles[name])))
             conn.execute((directory / filename).read_text(encoding="utf-8").replace(

@@ -1162,6 +1162,7 @@ onSubmit(byId("upload-form"), async (data) => {
     const failures = entries.filter((file) => file.status === "failed").length;
     notice("简历处理完成，疑重文件 " + duplicates + " 份，失败 " + failures + " 份。",
       result.status === "failed", duplicates || failures ? "warning" : "success");
+    if (work === job && byId("merge-panel").open) refreshMergeOptions();
     await loadCandidates(work);
   });
 });
@@ -1194,7 +1195,8 @@ async function refreshMergeOptions() {
       cursor = result.nextCursor;
     } while (cursor);
     for (const [id, item] of duplicates) {
-      mergeSource.append(option((item.sourceName || "候选人") + " · 编号 " + id, id));
+      const reason = item.reasonCode === "identity_conflict" ? "身份冲突" : "疑似重复";
+      mergeSource.append(option((item.sourceName || "候选人") + " · 编号 " + id + " · " + reason, id));
     }
     mergeSource.onchange = () => {
       const source = duplicates.get(mergeSource.value);
@@ -1207,9 +1209,9 @@ async function refreshMergeOptions() {
     };
     byId("merge-form").hidden = !duplicates.size;
     mergeMessage.textContent = duplicates.size ? "" : "本岗位暂无待归并的疑重档案。";
-  } catch {
+  } catch (error) {
     if (work !== job || stamp !== mergeLoad) return;
-    mergeMessage.textContent = "疑重档案加载失败，请重试。";
+    mergeMessage.textContent = error.status === 401 ? error.message : "疑重档案加载失败，请重试。";
     mergeRetry.hidden = false;
   }
 }
@@ -1341,7 +1343,7 @@ decisionForm.addEventListener("submit", async (event) => {
   const review = state.latestReview;
   if (review?.decision === "reject") return;
   const payload = { runId, expectedVersion: state.item.version, decision, reason };
-  if (review?.decision === "revise") payload.reviewId = review.id;
+  if (review) payload.reviewId = review.id;
   else payload.confirmReviewReason = reason;
   decisionForm.inert = reviewForm.inert = true;
   try {

@@ -272,7 +272,8 @@ def test_browser_job_publication_and_mobile_application(prepared_app, tmp_path):
             expect(target.locator("option")).to_have_count(1)
             for select, name in [(source, "Browser Sam"), (target, "Browser Casey")]:
                 label = select.locator("option", has_text=name).inner_text()
-                assert re.fullmatch(name + r" · 编号 \d+", label)
+                suffix = " · 疑似重复" if name == "Browser Sam" else ""
+                assert re.fullmatch(name + r" · 编号 \d+" + suffix, label)
                 select.select_option(label=label)
             expected = (duplicate["sourceCandidateId"], suggestion["candidateId"])
             expect(target.locator("option")).to_have_count(2)
@@ -330,12 +331,30 @@ def test_browser_job_publication_and_mobile_application(prepared_app, tmp_path):
             expect(desktop.locator("#candidate-name")).to_have_text("Browser Casey")
             stopped.clear()
 
+            panel.locator("summary").click()
+            empty = {**duplicate, "suggestedTargets": [], "reasonCode": "identity_conflict"}
+            desktop.route(path, lambda route: route.fulfill(json={"items": [], "nextCursor": "42"}), times=1)
+            page_two = path + "&cursor=42"
+            desktop.route(page_two, lambda route: route.fulfill(json={"items": [empty], "nextCursor": None}), times=1)
+            panel.locator("summary").click()
+            expect(source.locator("option").last).to_contain_text("身份冲突")
+            source.select_option(value=empty["sourceCandidateId"])
+            expect(panel).to_contain_text("暂无建议主档案，请先核实候选人信息。")
+            panel.locator("summary").click()
+            pending = []
+            desktop.route(path, lambda route: route.fulfill(json={"items": [], "nextCursor": "42"}), times=1)
+            desktop.route(page_two, lambda route: pending.append(route), times=1)
+            with desktop.expect_request(page_two):
+                panel.locator("summary").click()
             with desktop.expect_response("**/imports/*"):
                 upload_batch()
             desktop.get_by_role("button", name="切岗验收", exact=True).click()
             expect(desktop.get_by_role("heading", name="切岗验收")).to_be_visible()
+            with desktop.expect_response(page_two):
+                pending[0].fulfill(json={"items": [empty], "nextCursor": None})
             desktop.wait_for_timeout(1300)
             assert len(stopped) == 1
+            expect(source.locator("option")).to_have_count(1)
             expect(desktop.locator("#candidate-list")).not_to_contain_text("Browser Sam")
             assert not problems, problems
         finally:
@@ -343,7 +362,7 @@ def test_browser_job_publication_and_mobile_application(prepared_app, tmp_path):
 
 
 @pytest.mark.skipif(os.environ.get("HR_AGENT_RUN_BROWSER") != "1", reason="set HR_AGENT_RUN_BROWSER=1")
-@pytest.mark.parametrize("scenario", ["confirm", "revise", "reject", "retry_stale", "hold", "close", "advance"])
+@pytest.mark.parametrize("scenario", ["confirm", "revise", "reject", "retry_stale", "retry_real", "hold", "close", "advance"])
 def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, scenario):
     revise = scenario == "revise"
     from playwright.sync_api import expect, sync_playwright
@@ -575,9 +594,14 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, scena
                 assert decisions == []
                 assert not problems, problems
                 return
-            if scenario == "retry_stale":
-                desktop.route("**" + endpoint + "/decisions", lambda route: route.fulfill(
-                    status=409, json={"error": {"code": "stale_version"}}), times=1)
+            retry = scenario in ("retry_stale", "retry_real")
+            if retry:
+                if scenario == "retry_real":
+                    with intake.transaction(org) as conn:
+                        conn.execute("UPDATE recruitment.applications SET revision=revision+1 WHERE id=%s", (application,))
+                else:
+                    desktop.route("**" + endpoint + "/decisions", lambda route: route.fulfill(
+                        status=409, json={"error": {"code": "stale_version"}}), times=1)
                 desktop.locator("#decision-reason").fill("安排技术面试")
                 with desktop.expect_response(lambda res: res.url.endswith(endpoint + "/decisions")) as failed, \
                         desktop.expect_response(lambda res: res.url.endswith(endpoint)) as refreshed:
@@ -586,7 +610,10 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, scena
                 expect(desktop.locator("#decision-reason")).to_have_value("安排技术面试")
                 item = refreshed.value.json()
                 assert not item["reviews"] and not reviews and len(decisions) == 1
-                assert item["version"] == decisions[0]["expectedVersion"]
+                if scenario == "retry_real":
+                    assert item["version"] == decisions[0]["expectedVersion"] + 1
+                else:
+                    assert item["version"] == decisions[0]["expectedVersion"]
                 assert problems == [f"409 {failed.value.url}"]
                 problems.clear()
             if revise:
@@ -608,7 +635,7 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, scena
                 desktop.get_by_role("button", name=action, exact=True).click()
             expect(desktop.get_by_role("status")).to_have_text("决定已记录。")
             assert [r["decision"] for r in reviews] == (["revise"] if revise else [])
-            assert len(decisions) == (2 if scenario == "retry_stale" else 1)
+            assert len(decisions) == (2 if retry else 1)
             for payload in decisions:
                 assert payload["decision"] == decision and payload["reason"] == reason
                 assert payload["runId"] == str(run_id) and isinstance(payload["expectedVersion"], int)
@@ -617,7 +644,7 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, scena
                 else:
                     assert "reviewId" not in payload and payload["confirmReviewReason"] == reason
             assert saved.value.json()["reviewId"]
-            if scenario == "retry_stale":
+            if retry:
                 assert decisions[1]["expectedVersion"] == item["version"]
                 expect(desktop.locator("#decision-reason")).to_have_value("")
             if scenario == "hold":

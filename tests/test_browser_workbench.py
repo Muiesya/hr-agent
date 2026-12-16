@@ -224,8 +224,9 @@ def test_browser_job_publication_and_mobile_application(prepared_app, tmp_path):
 
 
 @pytest.mark.skipif(os.environ.get("HR_AGENT_RUN_BROWSER") != "1", reason="set HR_AGENT_RUN_BROWSER=1")
-@pytest.mark.parametrize("revise", [False, True])
-def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, revise):
+@pytest.mark.parametrize("scenario", ["confirm", "revise", "reject", "retry_review_id"])
+def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, scenario):
+    revise = scenario == "revise"
     from playwright.sync_api import expect, sync_playwright
 
     class WorkbenchModel(FixtureModel):
@@ -389,6 +390,47 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, revis
                 expect(desktop.locator("#workflow-error")).to_have_text("暂缓考虑或不合适必须填写理由。")
                 expect(desktop.locator("#decision-reason")).to_be_focused()
             assert not reviews
+            endpoint = f"/applications/{application}"
+            decisions = []
+            desktop.on("request", lambda req: decisions.append(req.post_data_json)
+                       if req.url.endswith(endpoint + "/decisions") and req.method == "POST" else None)
+            if scenario == "reject":
+                desktop.get_by_text("改分 / 退回重核", exact=True).click()
+                desktop.locator("#review-outcome").select_option("reject")
+                desktop.get_by_role("form", name="评估复核").get_by_label("理由", exact=True).fill("证据需要重核")
+                desktop.get_by_role("button", name="保存复核").click()
+                expect(desktop.get_by_role("status")).to_have_text("复核已记录。")
+                expect(desktop.locator("#decision-form")).to_be_hidden()
+                expect(desktop.locator("#review-warning")).to_be_visible()
+                # Exercise both the hidden form and the independent review guard.
+                desktop.locator("#decision-form").evaluate("""form => {
+                    const button = form.querySelector('[value="advance"]');
+                    button.click();
+                    form.hidden = false;
+                    button.click();
+                    form.hidden = true;
+                }""")
+                desktop.get_by_role("button", name="刷新", exact=True).click()
+                expect(desktop.locator("#review-warning")).to_be_visible()
+                assert [r["decision"] for r in reviews] == ["reject"]
+                assert decisions == []
+                assert not problems, problems
+                return
+            if scenario == "retry_review_id":
+                desktop.route("**" + endpoint + "/decisions", lambda route: route.fulfill(
+                    status=409, json={"error": {"code": "stale_version"}}), times=1)
+                desktop.locator("#decision-reason").fill("安排技术面试")
+                with desktop.expect_response(lambda res: res.url.endswith(endpoint + "/reviews")) as created, \
+                        desktop.expect_response(lambda res: res.url.endswith(endpoint)) as refreshed:
+                    desktop.get_by_role("button", name="推进到面试").click()
+                expect(desktop.locator("#workflow-error")).to_have_text("记录已更新。请刷新后重试。")
+                expect(desktop.locator("#decision-reason")).to_have_value("安排技术面试")
+                item = refreshed.value.json()
+                review_id = created.value.json()["id"]
+                assert [review["id"] for review in item["reviews"]] == [review_id]
+                assert item["version"] == decisions[0]["expectedVersion"]
+                assert problems == [f"409 {created.value.url.removesuffix('/reviews')}/decisions"]
+                problems.clear()
             if revise:
                 desktop.get_by_text("改分 / 退回重核", exact=True).click()
                 desktop.locator("#review-outcome").select_option("revise")
@@ -401,6 +443,10 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, revis
             desktop.get_by_role("button", name="推进到面试").click()
             expect(desktop.get_by_role("status")).to_have_text("决定已记录。")
             assert [r["decision"] for r in reviews] == ["revise" if revise else "confirm"]
+            if scenario == "retry_review_id":
+                assert [d["reviewId"] for d in decisions] == [review_id, review_id]
+                assert decisions[1]["expectedVersion"] == item["version"]
+                expect(desktop.locator("#decision-reason")).to_have_value("")
             states.get_by_role("button", name="已决策", exact=True).click()
             expect(desktop.get_by_role("button", name=re.compile("Browser Casey.*已决策"))).to_be_visible()
 
@@ -429,7 +475,8 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, revis
             if revise:
                 expect(mobile_hr.get_by_text("进入人工面试", exact=True)).to_be_visible()
             else:
-                reasons = mobile_hr.get_by_text("HR 评审后推进面试", exact=True)
+                audit_reason = "安排技术面试" if scenario == "retry_review_id" else "HR 评审后推进面试"
+                reasons = mobile_hr.get_by_text(audit_reason, exact=True)
                 expect(reasons).to_have_count(2)
                 expect(reasons.first).to_be_visible()
                 expect(reasons.last).to_be_visible()

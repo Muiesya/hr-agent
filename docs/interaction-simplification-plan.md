@@ -6,8 +6,8 @@
 
 **一句话目标**：把 HR 在工作台的高频动作从“理解内部状态机并跨多表单填 ID/填两遍理由”压缩为“看证据即 1 步决策”，在不放松任何审计、幂等与权限底线的前提下显著降低心智负担。
 
-- **主决策步数**：推进/暂缓/不合适由 **6 步（2 套表单 + 填 2 次理由 + 手选 `reviewId`）→ 1 步点击**，主界面默认不出现 `reviewId` 选择框。
-- **去数字 ID**：90%+ 主路径无数字 ID 输入框——连接工作台、推进决策、合并疑重、发首联邮件、查看证据 5 大主路径 **0 个手输数字 ID 框**（`#connect-org` 退居折叠兜底，`#merge-source/#merge-target` 改下拉选候选人）。
+- **主决策步数**：推进可留空，暂缓和不合适须先手填理由。提交由 **6 步（2 套表单 + 填 2 次理由 + 手选 `reviewId`）→ 1 步点击**，主界面默认不出现 `reviewId` 选择框。
+- **去数字 ID**：连接工作台保留手填组织 ID，不解析凭证。推进决策、合并疑重、发首联邮件、查看证据无需手输数字 ID（`#merge-source/#merge-target` 改下拉选候选人）。
 - **免盲点刷新**：上传简历（`POST /jobs/{jobId}/imports`）与发起评估（`POST /applications/{id}/evaluations`）后自动轮询并刷新队列/详情，无需手动盲点「刷新」。
 - **可执行验收**：
   1. 浏览器断言（`tests/test_browser_workbench.py`）：`expect(page.locator("#decision-review-id")).to_be_hidden()`、`expect(page.locator("#merge-form input[inputmode='numeric']")).to_have_count(0)`、主路径无英文原始值（`resume`/`source_text`/`hr_review`）；继续保留 `assert_triple_encoded_pills`、`assert_explicit_label_associations`、`assert_design_tokens_and_a11y_landmarks`、`assert_no_horizontal_overflow`、XSS 字面量与 `monitor_browser` 零报错检查。
@@ -17,15 +17,15 @@
 
 | 场景 | 现在 HR 要做什么（现状） | 精简后做什么（目标） | 谁改 |
 | --- | --- | --- | --- |
-| 连接工作台 | 手填「组织 ID」+「HR 访问凭证」→ 连接（2 项） | 仅粘贴凭证，前端解码 `org_id` 自动连接（折叠区保留手动切换） | P0 前端 |
+| 连接工作台 | 手填「组织 ID」+「HR 访问凭证」→ 连接（2 项） | 继续手填组织 ID 和凭证，不解析凭证 | 保持现状 |
 | 上传简历 | 选文件 → 点上传 → 看提示 → 反复盲点「刷新」等列表出现 | 选文件 → 点上传 → 自动轮询 `GET /imports/{batchId}` 完成后自动刷新队列 | P0 前端；P2 后端自动触发评估 |
 | 看候选人 | 区分「HR 审核 / 人工复核」筛选 → 点候选人看评估 | 按业务队列「待决定 / 待补材料 / 硬条件待核实」筛选 → 看结论与依据 | P0 前端 |
-| 决策（推进/暂缓/不合适） | 先填「评估复核」表单写理由保存 → 再到「招聘决定」下拉选刚生成的 `reviewId` → 选下一步 → 再写一遍理由 → 点「保存决定」（6 步） | 直接点「推进到面试 / 暂缓考虑 / 不合适」主按钮（1 步）；改分/退回重核收进二级折叠区 | P0 前端串联；P1 后端原子化 |
+| 决策（推进/暂缓/不合适） | 先填「评估复核」表单写理由保存 → 再到「招聘决定」下拉选刚生成的 `reviewId` → 选下一步 → 再写一遍理由 → 点「保存决定」（6 步） | 仅推进可留空，暂缓和不合适手填理由后点对应主按钮（1 步）；改分/退回重核收进二级折叠区 | P0 前端串联；P1 后端原子化 |
 | 查看证据 | 点「查看证据 {id}」→ 抽屉显示 `resume`/`source_text`/原始 JSON `locator` | 点「查看依据」→ 高亮原文 + 人话来源/位置 + 一键下载原件（JSON 折叠） | P0 前端 |
 | 补信息 / 邮件 | 手选发件账号 → 点「打开会话」→ 写邮箱和正文保存草稿 → 点「批准此版本」→ 点「查询任务状态」刷新（5 步） | 单账号自动选中；点「发补问邮件」自动代开会话，填正文后「确认并发送」；P1 自动预填收件邮箱 | P0 前端；P1 后端补 `contactEmail` |
 | 合并疑重 | 展开合并面板 → 抄写并手输「源候选人 ID」「目标候选人 ID」→ 选结论写理由 | 从本岗位候选人下拉选择「重复档案 / 保留主档案」提交；P1 后端直出疑重配对清单 | P0 前端；P1 后端疑重接口 |
 | 关闭岗位 | 底部危险区点「关闭岗位」→ 弹窗填理由确认（保留安全确认） | 保留弹窗与必填理由，收口至岗位操作菜单危险区，文案明确影响范围 | P0 前端 |
-| 新建岗位 | 同屏填标题/JD/人数/薪资 + 显露「正面匹配词/反面排除词/整段·词项·上下文匹配」+ 手算多维度小数权重和=1 | 默认只填标题/JD/人数/必备要求；匹配词/排除词/匹配方式收进「高级筛选规则」折叠区，新增维度自动等权均分 | P0 前端 |
+| 新建岗位 | 同屏填标题/JD/人数/薪资 + 显露「正面匹配词/反面排除词/整段·词项·上下文匹配」+ 手算多维度小数权重和=1 | 匹配词/排除词/匹配方式收进「高级筛选规则」折叠区 | P0 前端 |
 
 ## 三、术语映射表（展示层替换，后端契约枚举不变）
 
@@ -59,7 +59,7 @@
 | 上传/重评自动轮询 | 提交 `POST /imports` 或 `POST /evaluations` 后按退避间隔轮询 `GET /imports/{batchId}` / `GET /evaluations/{runId}` 至终态并自动刷新 | 无（只读轮询） | 无新增审计 | 遇 `401 authentication_required` / `404 resource_not_found` 立即停轮询 |
 | 手填组织 ID 连接 | 保留手填组织 ID，不解析凭证中的 `org_id`（**已确认 2**） | 无 | 无 | 服务端照常验签，非法返回 `401 authentication_required`，跨组织返回 `404 resource_not_found` |
 | 邮件单账号与自动开会话 | 仅 1 个活跃发件账号时自动选中隐藏下拉；首次发补问自动先调 `POST /threads` 再写草稿；保留显式「批准并发送」审批步 | 驳回草稿（`denied`）、人工接管（`takeovers`）、任务暂停/恢复/取消（`transitions`）仍强制填理由 | `outbound_approval`、`thread_takeover`、`agent_task_transition` | `409 approval_already_recorded`、`409 invalid_transition`、`409 stale_version`、`409 idempotency_conflict` |
-| 建岗高级规则与自动均权 | 匹配词/排除词/匹配方式默认折叠；增减评分维度自动按等权均分（合计 100%），高级区仍可手工微调 | 关闭岗位（`closures`）仍强制填理由 | `job_created`、`job_draft_created`、`job_published`、`job_closed` | `422 evaluation_config_required`、`409 stale_version`、`400 invalid_request` |
+| 建岗高级规则 | 匹配词/排除词/匹配方式默认折叠；保留现有权重校验（合计 100%） | 关闭岗位（`closures`）仍强制填理由 | `job_created`、`job_draft_created`、`job_published`、`job_closed` | `422 evaluation_config_required`、`409 stale_version`、`400 invalid_request` |
 
 - **不可放松底线**：证据逐字引用与防伪造（`evaluation_rules.validate_model`）、所有 POST 强制 `Idempotency-Key` 与 `409 idempotency_conflict`、可变资源 `expectedVersion` 与 `409 stale_version`、岗位级 HR 授权隔离（越权 `404`）、`audit_logs` 全覆盖不可变、邮件人工审批硬门禁。
 - **已确认项**：① **已确认 1**：仅推进（`advance`）可用默认规范理由，暂缓（`hold`）和不合适（`close`）必须手填；② **已确认 2**：不解析凭证中的 `org_id`，连接工作台继续手填组织 ID。
@@ -68,7 +68,7 @@
 
 ### P0：纯前端精简（零后端契约改动、零数据库改动）
 - **P0-1 主决策 1 步化（最高 ROI）**：改 `hr_agent/web/{workbench.html,workbench.js,styles.css}`、`tests/test_browser_workbench.py`。合并复核/决定双表单为主操作条（推进到面试/暂缓考虑/不合适），隐藏 `#decision-review-id`；当前 `runId` 尚无复核时自动串联 `POST /reviews(confirm)`（取新 `review.id` 与 `version + 1`）→ `POST /decisions`，已有非 `reject` 复核则自动绑定最新一条，若最新复核为 `reject` 则禁止静默覆盖并提示去复核区处理；「改分/退回重核」收入 `<details>` 折叠区。验收：主路径 1 步完成推进且 `#decision-review-id` 不可见。
-- **P0-2 术语业务化 + 消灭数字 ID 输入 + 建岗高级设置折叠**：改 `hr_agent/web/{workbench.html,workbench.js,client.js,styles.css}`、`tests/test_browser_workbench.py`。落地第三节全部 17 项文案替换（含证据来源/依据类型/定位人话化）；登录自动解析 Token `org_id`（保留折叠手动兜底）；合并复核改为当前岗位候选人 `<select>` 下拉（消灭 `#merge-source/#merge-target` 数字输入框）；建岗弹窗将匹配词/排除词/匹配方式收进 `<details>` 高级规则，新增维度自动等权均分。验收：合并区 `input[inputmode="numeric"]` 数量为 0，证据抽屉无英文枚举。
+- **P0-2 术语业务化 + 移除合并区数字 ID 输入 + 建岗高级设置折叠**：改 `hr_agent/web/{workbench.html,workbench.js,client.js,styles.css}`、`tests/test_browser_workbench.py`。落地第三节全部 17 项文案替换（含证据来源/依据类型/定位人话化）；不解析凭证，保持手填组织 ID；合并复核改为当前岗位候选人 `<select>` 下拉（消灭 `#merge-source/#merge-target` 数字输入框）；建岗弹窗将匹配词/排除词/匹配方式收进 `<details>` 高级规则。验收：合并区 `input[inputmode="numeric"]` 数量为 0，证据抽屉无英文枚举。
 - **P0-3 上传/评估自动轮询 + 邮件补问一步化**：改 `hr_agent/web/{workbench.html,workbench.js,styles.css}`、`tests/test_browser_workbench.py`。上传后轮询 `GET /jobs/{jobId}/imports/{batchId}` 至 `processed` 自动刷新候选人列表并提示疑重文件；点「重新评估」后轮询 `GET /applications/{id}/evaluations/{runId}` 至终态自动刷新；单发件账号自动选中，首次写补问草稿自动代调 `POST /threads`，任务诊断折叠入「派发进度」。验收：上传/重评无需手点「刷新」即展示结果，单账号无下拉框。
 - **P0 不改什么**：不改任何 Python 代码、CSP 头（`hr_agent/web_views.py`）、API 契约与数据库。**回滚**：直接回退 `hr_agent/web/` 与 `tests/test_browser_workbench.py`，零数据兼容风险。
 
@@ -94,7 +94,7 @@
 ### 目标
 将 `hr_agent/web/workbench.html` 与 `workbench.js` 中的「评估复核 + 招聘决定」双表单合并为 1 步主决策区，默认不暴露 `reviewId` 选择框，消除推进前必须先手填复核理由再手选复核 ID 的冗余步骤。
 ### 要改文件
-1. `hr_agent/web/workbench.html`、`workbench.js`、`styles.css`：主决策区提供「推进到面试」「暂缓考虑」「不合适」操作；点击「推进到面试」「暂缓考虑」支持选填备注（留空填默认规范理由），点击「不合适」强制填写理由；提交时若当前 `runId` 最新复核为 `reject` 则不得静默覆盖（提示先重新确认或重评），若尚无复核则先调用 `POST /applications/{id}/reviews`（`decision: "confirm"`），再以 `expectedVersion: state.item.version + 1` 与新 `review.id` 调用 `POST /applications/{id}/decisions`（第二步失败先 `refreshCandidate()` 防止重试重复建复核）；将「改分 / 退回重核」移入 `<details>` 折叠面板，保留原改分与证据选择逻辑。
+1. `hr_agent/web/workbench.html`、`workbench.js`、`styles.css`：主决策区提供「推进到面试」「暂缓考虑」「不合适」操作；仅「推进到面试」可留空备注，默认填写「HR 评审后推进面试」，「暂缓考虑」和「不合适」必须手填理由；提交时若当前 `runId` 最新复核为 `reject` 则不得静默覆盖（提示先重新确认或重评），若尚无复核则先调用 `POST /applications/{id}/reviews`（`decision: "confirm"`），再以 `expectedVersion: state.item.version + 1` 与新 `review.id` 调用 `POST /applications/{id}/decisions`（第二步失败先 `refreshCandidate()` 防止重试重复建复核）；将「改分 / 退回重核」移入 `<details>` 折叠面板，保留原改分与证据选择逻辑。
 2. `tests/test_browser_workbench.py`：更新 `test_browser_governed_workbench_flow` 决策步骤以覆盖 1 步推进及折叠区改分，并断言 `#decision-review-id` 不可见/不存在。
 ### 约束
 零构建链（纯 HTML/CSS/ES Module）、严格遵守 `hr_agent/web_views.py` CSP（禁内联脚本/事件与外部资源）、严禁 `innerHTML`（统一用 `node()`/`textContent`）、不改任何后端接口或契约、不放松既有安全/a11y/溢出断言、不提交 commit。
@@ -105,13 +105,13 @@
 贴出每条验收命令的完整真实输出、修改文件清单与新增/更新的浏览器断言摘要。
 ```
 
-### P0-2 提示词（前端 · Gemini）：术语业务化、消灭数字 ID 输入与建岗高级设置折叠
+### P0-2 提示词（前端 · Gemini）：术语业务化、移除合并区数字 ID 输入与建岗高级设置折叠
 ```markdown
-你正在 `E:\实习简历\hr-agent` 仓库工作。请实现 **P0-2：术语业务化、消灭数字 ID 输入与建岗高级设置折叠**。
+你正在 `E:\实习简历\hr-agent` 仓库工作。请实现 **P0-2：术语业务化、移除合并区数字 ID 输入与建岗高级设置折叠**。
 ### 目标
-用招聘业务语言替换工作台全部工程/英文术语（保持后端枚举值不变），消除连接工作台与合并疑重的数字 ID 手输框，并将建岗弹窗的匹配词/排除词/匹配方式收进高级设置折叠区。
+用招聘业务语言替换工作台全部工程/英文术语（保持后端枚举值不变），保持手填组织 ID，不解析凭证，移除合并疑重的数字 ID 手输框，并将建岗弹窗的匹配词/排除词/匹配方式收进高级设置折叠区。
 ### 要改文件
-1. `hr_agent/web/workbench.html`、`workbench.js`、`client.js`、`styles.css`：按 `docs/interaction-simplification-plan.md` 第三节替换队列、决策、分流、撤回、证据抽屉（`sourceType`/`confidence`/JSON `locator` 人话化）文案；登录粘贴 Token 后从第一段 Base64URL JSON 解码 `org_id` 自动填充（保留折叠手动修改区）；合并复核将 `#merge-source`/`#merge-target` 改为当前岗位候选人 `<select>` 下拉；新建/编辑岗位弹窗把「命中关键词/排除关键词/匹配方式」收入 `<details>` 高级规则，新增评分维度时自动等权均分且保持总权重 100% 校验。
+1. `hr_agent/web/workbench.html`、`workbench.js`、`client.js`、`styles.css`：按 `docs/interaction-simplification-plan.md` 第三节替换队列、决策、分流、撤回、证据抽屉（`sourceType`/`confidence`/JSON `locator` 人话化）文案；连接工作台保持手填组织 ID，不解析凭证；合并复核将 `#merge-source`/`#merge-target` 改为当前岗位候选人 `<select>` 下拉；新建/编辑岗位弹窗把「命中关键词/排除关键词/匹配方式」收入 `<details>` 高级规则，保留总权重 100% 校验。
 2. `tests/test_browser_workbench.py`：同步更新文案选择器，新增断言：合并面板无 `input[inputmode="numeric"]`、证据抽屉无英文 `resume`/`source_text`、展开高级规则仍可回显 `reject`/`matchMode`。
 ### 约束
 零构建链、严格 CSP、严禁 `innerHTML`、不改任何后端契约与 API 枚举、不放松既有断言（保留 `assert_triple_encoded_pills`/`assert_explicit_label_associations`/`assert_no_horizontal_overflow` 与 XSS 断言）、不提交 commit。

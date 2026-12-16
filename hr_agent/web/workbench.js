@@ -1165,6 +1165,7 @@ decisionForm.addEventListener("submit", async (event) => {
   const { session } = state.work;
   const path = applicationPath(state);
   let review = state.latestReview;
+  if (review?.decision === "reject") return;
   let expectedVersion = state.item.version;
   decisionForm.inert = reviewForm.inert = true;
   try {
@@ -1174,6 +1175,7 @@ decisionForm.addEventListener("submit", async (event) => {
     }
     try {
       await post(session, path + "/decisions", { runId, reviewId: review.id, expectedVersion, decision, reason });
+      if (state === candidate) decisionForm.reset();
     } finally {
       await refreshCandidate(state);
     }

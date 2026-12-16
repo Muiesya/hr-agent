@@ -71,6 +71,7 @@ class Workbench:
         with self.page.expect_response(lambda reply: reply.url.endswith("/jobs") and reply.request.method == "POST") as saved:
             self.page.get_by_role("button", name="保存草稿").click()
         assert saved.value.ok, saved.value.text()
+        assert "templateId" not in saved.value.request.post_data_json
         expect(self.page.get_by_role("heading", name=title)).to_be_visible()
 
     def create_invite(self, title, configure=None):
@@ -94,11 +95,101 @@ class Workbench:
         expect(dialog).to_be_hidden()
 
 
+def session_app(mail_app):
+    import psycopg
+    from psycopg.conninfo import conninfo_to_dict
+    from db_grants import lock_runtime_grants
+    from hr_agent.api import create_app
+    from hr_agent.jobs import JobService
+    from hr_agent.migrate import DATABASE_DIR, run_script
+    from hr_agent.sessions import SessionService
+
+    intake, evaluation, routing, review, codec, *_, communications = mail_app
+    role = conninfo_to_dict(intake.dsn)["options"].removeprefix("-c role=")
+    with psycopg.connect(os.environ["HR_AGENT_TEST_DSN"]) as db:
+        lock_runtime_grants(db)
+        run_script(db, DATABASE_DIR / "roles/session_runtime.sql", role)
+    return create_app(intake, codec, evaluation, routing, review, communications,
+                      jobs=JobService(intake, codec), sessions=SessionService(intake, codec, secure=False))
+
+
+@pytest.mark.skipif(os.environ.get("HR_AGENT_RUN_BROWSER") != "1", reason="set HR_AGENT_RUN_BROWSER=1")
+def test_browser_session_templates_and_logout(prepared_app, mail_app):
+    from playwright.sync_api import expect, sync_playwright
+
+    _, _, org, token = prepared_app
+    with serve(session_app(mail_app)) as url, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=os.getenv("HR_AGENT_BROWSER_EXECUTABLE"))
+        try:
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            root = f"{url}/api/v1/organizations/{org}"
+            with page.expect_response(lambda r: r.url.endswith("/auth/session") and r.request.method == "POST") as login:
+                Workbench(page, url).connect(org, token)
+            assert login.value.status == 201
+            csrf = login.value.json()["csrfToken"]
+            page.locator("#new-job").click()
+            status = page.locator("#template-status")
+            expect(status).to_contain_text("暂无可用模板")
+            page.route("**/job-rule-templates?*", lambda route: route.fulfill(status=503), times=1)
+            page.locator("#refresh-templates").click()
+            expect(status).to_contain_text("模板加载失败")
+            rule = {"name": "平台模板", "requirements": [{"kind": "required", "description": "SQL"}],
+                    "dimensions": [{"name": "设计", "weight": 1, "rubric": "可维护性"}]}
+            response = page.request.post(root + "/job-rule-templates", data=rule,
+                                         headers={"X-CSRF-Token": csrf, "Idempotency-Key": "template"})
+            assert response.status == 201
+            template_id = response.json()["id"]
+            page.locator("#refresh-templates").click()
+            page.locator("#job-template").select_option(template_id)
+            expect(page.get_by_label("硬性技能")).to_have_value("SQL")
+            expect(page.locator('#job-dimensions [data-field="name"]')).to_have_value("设计")
+            page.get_by_label("岗位名称").fill("平台开发")
+            page.get_by_label("岗位描述").fill("开发平台")
+            page.get_by_label("硬性技能").fill("PostgreSQL")
+            assert_no_horizontal_overflow(page)
+            with page.expect_response(lambda r: r.url == root + "/jobs" and r.request.method == "POST") as saved:
+                page.locator("#save-job").click()
+            assert saved.value.status == 201
+            request = saved.value.request
+            assert request.headers["x-csrf-token"] == csrf and "authorization" not in request.headers
+            assert request.post_data_json["templateId"] == template_id
+            assert request.post_data_json["requirements"][0]["description"] == "PostgreSQL"
+            expect(page.locator("#job-dialog")).to_be_hidden()
+            expect(page.locator("#job-template option")).to_have_count(0)
+            with page.expect_response("**/auth/session") as restored:
+                page.reload()
+            assert restored.value.status == 200
+            expect(page.locator("#jobs")).to_contain_text("平台开发")
+            with page.expect_response("**/auth/logout") as logout:
+                page.locator("#logout").click()
+            assert logout.value.status == 204
+            expect(page.locator("#connect-org")).to_be_visible()
+            expect(page.locator("#new-job")).to_be_disabled()
+            assert page.request.post(root + "/jobs", data=request.post_data_json, headers={
+                "X-CSRF-Token": csrf, "Idempotency-Key": "after-logout"}).status == 401
+            # Simulate a second tenant on the same page without granting real cross-tenant access.
+            other = str(int(org) + 1)
+            other_root = f"{url}/api/v1/organizations/{other}"
+            page.route("**/auth/session", lambda route: route.fulfill(status=404))
+            page.route(other_root + "/jobs", lambda route: route.fulfill(json={"items": []}))
+            page.route(other_root + "/job-rule-templates?*", lambda route: route.fulfill(json={"items": []}))
+            page.locator("#connect-org").fill(other)
+            page.locator("#connect-token").fill("other-tenant")
+            page.locator("#connect-form button").click()
+            page.locator("#new-job").click()
+            expect(status).to_contain_text("暂无可用模板")
+            expect(page.locator("#job-template")).not_to_contain_text("平台模板")
+        finally:
+            browser.close()
+
+
 def monitor_browser(page, problems):
     page.on("pageerror", lambda error: problems.append(str(error)))
     page.on("requestfailed", lambda request: problems.append(f"{request.url}: {request.failure}"))
     page.on("response", lambda response: problems.append(f"{response.status} {response.url}")
-            if "/api/v1/" in response.url and response.status >= 400 else None)
+            if "/api/v1/" in response.url and response.status >= 400
+            and not (response.url.endswith("/auth/session") and (response.status == 404 or
+                     (response.request.method == "GET" and response.status == 401))) else None)
     page.on("console", lambda event: problems.append(event.text)
             if event.type == "error" and "Content Security Policy" in event.text else None)
 
@@ -203,7 +294,11 @@ def test_browser_job_publication_and_mobile_application(prepared_app, tmp_path):
             desktop = context.new_page()
             monitor_browser(desktop, problems)
             workbench = Workbench(desktop, url)
-            workbench.connect(org, token)
+            with desktop.expect_response(lambda r: r.url.endswith("/auth/session") and r.request.method == "POST") as auth:
+                with desktop.expect_request("**/jobs") as jobs:
+                    workbench.connect(org, token)
+            assert auth.value.status == 404
+            assert jobs.value.headers["authorization"] == "Bearer " + token
             workbench.create_draft("切岗验收")
             invitation = workbench.create_invite("平台工程师验收")
             mobile = mobile_context.new_page()
@@ -450,6 +545,8 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, scena
 
     app, intake, org, token = prepared_app
     _, evaluation, routing, _, _, _, _, _, _, _, _, _, _, _ = mail_app
+    if scenario == "confirm":
+        app = session_app(mail_app)
     evaluation.model = WorkbenchModel()
     problems = []
     with serve(app) as url, sync_playwright() as playwright:
@@ -537,6 +634,10 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, scena
             expect(drawer.get_by_text(re.compile(r"^位置 · 第 \d+ 段$"))).to_be_visible()
             expect(drawer).not_to_contain_text(re.compile(r"\b(?:resume|source_text)\b"))
             expect(drawer.locator(".evidence-locator")).to_be_hidden()
+            if scenario == "confirm":
+                with desktop.expect_download() as download:
+                    drawer.get_by_text("下载原始简历").click()
+                assert download.value.path().read_bytes().startswith(b"PK")
             drawer.get_by_text("原始位置详情").click()
             expect(drawer.locator(".evidence-locator")).to_contain_text('"paragraph"')
             expect(desktop.get_by_text(re.compile(r"^评估器版本 · "))).to_be_visible()

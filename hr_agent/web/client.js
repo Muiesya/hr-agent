@@ -102,14 +102,17 @@ export function node(tag, text, className) {
   return element;
 }
 
-export async function api(path, token, { method = "GET", data, key, contentType, signal } = {}) {
+export async function api(path, token, { method = "GET", data, key, contentType, signal, csrfToken } = {}) {
   const headers = new Headers();
   if (token) headers.set("Authorization", "Bearer " + token);
+  else if (csrfToken && ["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
+    headers.set("X-CSRF-Token", csrfToken);
+  }
   if (key) headers.set("Idempotency-Key", key);
   if (data !== undefined) headers.set("Content-Type", contentType || "application/json");
   const response = await fetch(path, {
     method, headers, signal, body: data === undefined ? undefined : contentType ? data : JSON.stringify(data),
-    cache: "no-store",
+    credentials: "same-origin", cache: "no-store",
   });
   if (!response.ok) {
     const result = await response.json().catch(() => ({}));
@@ -130,19 +133,19 @@ function fileType(file) {
   throw Error(messages.unsupported_format);
 }
 
-export async function uploadFiles(scope, token, files) {
+export async function uploadFiles(scope, token, files, csrfToken) {
   const declarations = files.map((file) => {
     if (file.size < 1 || file.size > 10485760) throw Error("请选择非空、大小在 10 MB 内的简历。");
     return { filename: file.name, mediaType: fileType(file), sizeBytes: file.size };
   });
   const session = await api(scope + "/upload-sessions", token, {
-    method: "POST", data: { files: declarations }, key: command(),
+    csrfToken, method: "POST", data: { files: declarations }, key: command(),
   });
   const manifest = [];
   for (const [index, upload] of session.uploads.entries()) {
     const file = files[index];
     await api(upload.uploadUrl, token, {
-      method: "PUT", data: file, contentType: declarations[index].mediaType,
+      csrfToken, method: "PUT", data: file, contentType: declarations[index].mediaType,
     });
     const hashed = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
     const contentDigest = Array.from(new Uint8Array(hashed), (value) => value.toString(16).padStart(2, "0")).join("");

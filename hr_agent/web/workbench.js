@@ -95,7 +95,7 @@ function sameOrigin(path) {
 }
 
 function request(connection, path, options) {
-  return api(sameOrigin(path), connection.token, options);
+  return api(sameOrigin(path), connection.token, { ...options, csrfToken: connection.csrfToken });
 }
 
 const polls = new Map();
@@ -595,7 +595,8 @@ async function revealEvidence(state, id, trigger, highlightTerms = []) {
       quote.append(action("下载原始简历", async () => {
         const grant = await request(connection, result.sourceUrl);
         const response = await fetch(sameOrigin(grant.url), {
-          headers: { Authorization: "Bearer " + connection.token }, cache: "no-store", redirect: "error",
+          credentials: "same-origin",
+          headers: connection.token ? { Authorization: "Bearer " + connection.token } : {}, cache: "no-store", redirect: "error",
         });
         if (!response.ok) throw Error("原始证据暂不可用。");
         const link = node("a");
@@ -905,7 +906,47 @@ async function renderThread(state, thread) {
   return card;
 }
 
-onSubmit(byId("connect-form"), async (values) => {
+const sessionPath = "/api/v1/auth/session";
+const connectForm = byId("connect-form");
+
+onSubmit(connectForm, async (values) => {
+  const data = { orgId: values.get("organization"), token: values.get("token") };
+  let auth;
+  try {
+    auth = await api(sessionPath, null, { method: "POST", data });
+  } catch (error) {
+    if (error.status === 401) throw Error("凭证无效、已过期或与组织不匹配，请检查后重试。");
+    if (![404, 405, 501].includes(error.status)) throw error;
+    auth = data;
+  }
+  await enterWorkbench(auth);
+});
+
+async function restoreSession() {
+  const submit = connectForm.querySelector("button");
+  submit.disabled = true;
+  try {
+    await enterWorkbench(await api(sessionPath));
+  } catch (error) {
+    if (session || ![401, 404].includes(error.status)) notice("恢复会话失败，请重新连接。", true);
+  } finally {
+    submit.disabled = false;
+  }
+}
+restoreSession();
+
+byId("logout").addEventListener("click", async () => {
+  try {
+    if (session.csrfToken) {
+      await api("/api/v1/auth/logout", null, { method: "POST", csrfToken: session.csrfToken });
+    }
+  } catch (error) {
+    if (error.status !== 401) return notice("退出登录失败，请稍后重试。", true);
+  }
+  location.reload();
+});
+
+async function enterWorkbench({ orgId, token, csrfToken }) {
   job = candidate = null;
   ++jobLoad;
   ++candidateLoad;
@@ -913,15 +954,17 @@ onSubmit(byId("connect-form"), async (values) => {
   byId("job-workspace").hidden = true;
   byId("new-job").disabled = true;
   byId("jobs").replaceChildren();
-  const connection = { root: "/api/v1/organizations/" + encodeURIComponent(values.get("organization")), token: values.get("token") };
+  const connection = { root: "/api/v1/organizations/" + encodeURIComponent(orgId), token, csrfToken };
   stopPolling();
   session = connection;
+  byId("logout").hidden = false;
+  connectForm.reset();
   await loadJobs(connection);
-  byId("connect-form").reset();
+  if (connection !== session) return;
   byId("connection").open = false;
   byId("new-job").disabled = false;
   notice("工作台已连接。", false, "success");
-});
+}
 
 function addEditorRow(kind, existing = null) {
   const uid = ++fieldUid;
@@ -971,27 +1014,74 @@ function updateWeight() {
   byId("weight-error").hidden = balanced;
 }
 
-function openJobDialog(work = null) {
+const templateSelect = byId("job-template");
+const templateStatus = byId("template-status");
+
+function fillRules(details) {
   const form = byId("job-form");
-  form.reset();
-  editor = { connection: session, work, dirty: false, saving: false };
-  const details = work?.details;
-  byId("dialog-title").textContent = work ? "新增岗位草稿" : "新建岗位";
   byId("hard-rules").replaceChildren();
   byId("job-dimensions").replaceChildren();
   const requirements = details?.requirements || [];
   const hard = requirements.filter((item) => item.kind === "required");
   for (const item of hard.length ? hard : [null]) addEditorRow("hard", item);
   for (const item of details?.dimensions?.length ? details.dimensions : [null]) addEditorRow("dimension", item);
+  for (const kind of ["preferred", "bonus"]) {
+    form.elements[kind].value = requirements.filter((item) => item.kind === kind).map((item) => item.description).join("\n");
+  }
+  updateWeight();
+}
+
+async function loadTemplates(state) {
+  const templates = new Map();
+  state.templates = templates;
+  templateSelect.replaceChildren(new Option("手动填写", ""));
+  templateSelect.disabled = true;
+  templateStatus.textContent = "正在加载模板…";
+  const current = () => editor === state && state.connection === session && state.templates === templates;
+  try {
+    const query = new URLSearchParams({ active: "true", limit: "100" });
+    while (current()) {
+      const page = await request(state.connection, state.connection.root + "/job-rule-templates?" + query);
+      if (!current()) return;
+      for (const item of page.items) templates.set(item.id, item);
+      if (!page.nextCursor) break;
+      query.set("cursor", page.nextCursor);
+    }
+    for (const item of templates.values()) templateSelect.add(new Option(item.name, item.id));
+    templateSelect.disabled = !templates.size;
+    templateStatus.textContent = templates.size ? "" : "暂无可用模板，可继续手动填写。";
+  } catch {
+    if (current()) templateStatus.textContent = "模板加载失败，请刷新模板重试，或继续手动填写。";
+  }
+}
+
+byId("refresh-templates").addEventListener("click", () => loadTemplates(editor));
+templateSelect.addEventListener("change", () => {
+  const template = editor.templates.get(templateSelect.value);
+  if (template) fillRules(template);
+  editor.dirty = true;
+});
+byId("job-dialog").addEventListener("close", () => {
+  if (byId("job-dialog").open) return;
+  editor = null;
+  templateSelect.replaceChildren();
+  templateStatus.textContent = "";
+});
+
+function openJobDialog(work = null) {
+  const form = byId("job-form");
+  form.reset();
+  editor = { connection: session, work, dirty: false, saving: false };
+  const details = work?.details;
+  byId("dialog-title").textContent = work ? "新增岗位草稿" : "新建岗位";
+  fillRules(details);
+  loadTemplates(editor);
   if (details) {
     form.elements.title.value = details.title;
     form.elements.jd.value = details.jd;
     form.elements.openings.value = details.openings;
     form.elements.salaryMin.value = details.salaryRange?.min ?? "";
     form.elements.salaryMax.value = details.salaryRange?.max ?? "";
-    for (const kind of ["preferred", "bonus"]) {
-      form.elements[kind].value = requirements.filter((item) => item.kind === kind).map((item) => item.description).join("\n");
-    }
   }
   byId("job-error").hidden = true;
   updateWeight();
@@ -1060,7 +1150,9 @@ onSubmit(byId("job-form"), async (values) => {
   errorNotice.hidden = true;
   editor.saving = true;
   try {
-    const body = jobPayload(values, work?.details);
+    const template = editor.templates.get(templateSelect.value);
+    const body = jobPayload(values, template || work?.details);
+    if (template) body.templateId = template.id;
     if (work) {
       await post(connection, jobPath(work) + "/versions", { ...body, expectedVersion: work.latestVersion });
       await selectJob(connection, work.id);
@@ -1071,7 +1163,8 @@ onSubmit(byId("job-form"), async (values) => {
     byId("job-dialog").close();
     notice("岗位草稿已保存，请检查后发布。", false, "success");
   } catch (error) {
-    errorNotice.textContent = error.message;
+    errorNotice.textContent = templateSelect.value && error.status === 404
+      ? "模板可能已停用，请刷新模板后重新选择。" : error.message;
     errorNotice.hidden = false;
   } finally {
     editor.saving = false;
@@ -1173,7 +1266,7 @@ onSubmit(byId("upload-form"), async (data) => {
   const files = data.getAll("resumes").filter((item) => item.size > 0);
   if (!files.length) throw Error("请选择至少一份简历。");
   stopPoll("简历");
-  const manifest = await uploadFiles(jobPath(work), work.session.token, files);
+  const manifest = await uploadFiles(jobPath(work), work.session.token, files, work.session.csrfToken);
   if (work !== job) return;
   const path = jobPath(work) + "/imports";
   const batch = await post(work.session, path, manifest);

@@ -41,6 +41,7 @@
           <button type="submit">连接</button>
         </form>
       </details>
+      <button type="button" id="logout" class="outline" hidden>退出登录</button>
       <nav aria-label="岗位" class="job-nav">
         <div class="section-title">
           <h2>岗位</h2>
@@ -363,6 +364,13 @@
             <input id="job-form-salary-max" name="salaryMax" type="number" min="0" max="1000000000" step="any">
           </div>
         </div>
+      </fieldset>
+      <fieldset>
+        <legend>套用规则模板</legend>
+        <label for="job-template">套用模板（替换当前条件和评分维度）</label>
+        <select id="job-template"></select>
+        <button type="button" class="outline btn-sm" id="refresh-templates">刷新模板</button>
+        <p id="template-status" aria-live="polite"></p>
       </fieldset>
       <fieldset>
         <legend>硬性条件（选填）</legend>

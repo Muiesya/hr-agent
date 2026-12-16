@@ -45,3 +45,11 @@ Worker 消费服务端产生的任务引用，从数据库重新读取任务、�
 列表使用 `cursor` 和 `limit` 分页。所有治理写入都要求 `Idempotency-Key`，状态变更、管理员审计与回执同事务提交，同键异参返回 `409 idempotency_conflict`。账号接口拒绝密码、令牌等额外字段，数据库仅接受符合格式的密钥引用，账号响应与审计不输出引用。历史渠道发送回执独立保留。
 
 安全验收使用两个组织、同组织两个岗位、无岗位授权的管理员、候选人凭证及受限 Worker。验证越权对象不可见、签名链接无越权、过期凭证不能投递、邮件签名失败不写业务数据、被撤销的岗位权限不再返回资源、接管竞态符合 [数据库验收](database/schema-review.md)。
+
+## 短时会话与组织模板
+
+会话默认关闭。启用时 `HR_AGENT_SESSION_TTL_SECONDS` 取 1–86400 秒，默认 28800，两个布尔配置仅允许 0 或 1，配置无效时启动失败。生产保持 `HR_AGENT_SESSION_COOKIE_SECURE=1` 并使用 HTTPS，只有本地 HTTP 调试可设 0。反向代理须保留正确的外部协议和 Host，仅信任受控代理的转发头。
+
+`SSOProvider.verify` 当前使用 TokenCodec，不保存本地密码。登录时校验角色和组织成员关系，生成 32 字节随机秘密。Cookie `hr_agent_session` 包含组织 ID 和秘密，设置 HttpOnly、SameSite=Lax、Path=/ 和与会话一致的 Max-Age。数据库仅保存秘密的 SHA-256 摘要。组织前缀只用于事务内设置租户上下文，每次查询校验摘要、有效期、吊销标记，以及 active_org_member 返回的用户与会话用户是否一致。业务接口仍实时检查岗位授权，成员失效或授权撤销后访问对应资源返回 404。登录轮换与登出均软吊销并审计，审计不记录凭证。Cookie 写请求采用常数时间 CSRF 比较及同源检查。
+
+`auth_sessions` 和 `job_rule_templates` 均启用并强制 RLS，tenant_scope 同时约束读取和写入。session_runtime.sql 给应用运行角色授予会话查询、插入、仅更新 revoked_at 和执行 active_org_member 的权限。jobs_runtime.sql 为模板授予查询、插入和指定列更新。两表均不授 DELETE。模板通过 job_creator 校验组织 HR 身份，无创建者限制。模板不包含岗位或候选人数据。套用时在事务内锁定有效模板并复制规则和维度，审计记录 templateId，版本与评估不会动态读取模板。

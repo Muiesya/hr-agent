@@ -10,7 +10,7 @@ from psycopg import sql
 
 
 DATABASE_DIR = Path(__file__).resolve().parents[1] / "database"
-ROLE_PHASES = ("intake", "evaluation", "routing", "hr", "agent", "jobs")
+ROLE_PHASES = ("intake", "evaluation", "routing", "hr", "agent", "jobs", "session")
 
 
 def run_script(connection, path, role=None, variable='intake_role'):

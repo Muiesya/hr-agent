@@ -17,6 +17,7 @@ from .model_gateway import EvaluationGateway
 from .pipeline import AutoPipeline
 from .routing import RoutingService
 from .screening import ScreeningRunner
+from .sessions import SessionService
 
 
 def build_service():
@@ -25,6 +26,20 @@ def build_service():
         os.environ["HR_AGENT_OBJECT_DIR"],
         os.environ["HR_AGENT_IDENTITY_KEY"].encode(),
     )
+
+
+def build_sessions(intake, tokens):
+    def flag(name, default):
+        value = os.getenv(name, default)
+        if value not in ("0", "1"):
+            raise ValueError(f"{name} must be 0 or 1")
+        return value == "1"
+
+    if flag("HR_AGENT_SESSION_AUTH", "0"):
+        ttl = os.getenv("HR_AGENT_SESSION_TTL_SECONDS", "28800")
+        if not ttl.isascii() or not ttl.isdecimal() or len(ttl) > 5:
+            raise ValueError("HR_AGENT_SESSION_TTL_SECONDS must be 1..86400")
+        return SessionService(intake, tokens, int(ttl), flag("HR_AGENT_SESSION_COOKIE_SECURE", "1"))
 
 
 def application():
@@ -45,7 +60,8 @@ def application():
             raise ValueError("HR_AGENT_AUTO_PIPELINE_POLL_SECONDS must be 1..60")
         pipeline = AutoPipeline(intake, evaluation, routing, poll_seconds=int(poll), bootstrap_orgs=map(int, orgs))
     return create_app(intake, tokens, evaluation, routing, HRReviewService(intake),
-                      build_mail(intake), jobs, erasure=ErasureService(intake), admin=admin, auto_pipeline=pipeline)
+                      build_mail(intake), jobs, erasure=ErasureService(intake), admin=admin, auto_pipeline=pipeline,
+                      sessions=build_sessions(intake, tokens))
 
 
 def build_mail(intake):

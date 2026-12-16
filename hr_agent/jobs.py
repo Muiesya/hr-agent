@@ -43,6 +43,91 @@ class JobService:
         return {"id": str(row["id"]), "status": row["status"], "latestVersion": row["latest"],
                 "currentVersion": row["published"], "draftVersion": row["latest"] if row["latest"] != row["published"] else None}
 
+    @staticmethod
+    def template_view(row):
+        return {"id": str(row["id"]), **{k: row[k] for k in (
+            "name", "description", "requirements", "dimensions", "version", "active"
+        )}, "createdAt": row["created_at"], "updatedAt": row["updated_at"]}
+
+    @staticmethod
+    def template_audit(conn, row, user, action, reason):
+        conn.execute(
+            """INSERT INTO recruitment.audit_logs(org_id,actor_kind,actor_user_id,object_type,object_ref,
+               action,reason,after_values) VALUES (%s,'hr',%s,'job_rule_template',%s,%s,%s,%s)""",
+            (row["org_id"], user, str(row["id"]), action, reason,
+             Jsonb({"version": row["version"], "active": row["active"]})),
+        )
+
+    def create_template(self, actor, key, payload):
+        org, digest = actor.org_id, fingerprint(payload)
+        with self.intake.transaction(org) as conn:
+            user = self.creator(conn, actor)
+            row = conn.execute(
+                """INSERT INTO recruitment.job_rule_templates
+                   (org_id,author_id,request_key,request_fingerprint,name,description,requirements,dimensions)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
+                   ON CONFLICT (org_id,author_id,request_key) DO NOTHING RETURNING *""",
+                (org, user, key, digest, payload["name"], payload["description"],
+                 Jsonb(payload["requirements"]), Jsonb(payload["dimensions"])),
+            ).fetchone()
+            if row:
+                self.template_audit(conn, row, user, "job_rule_template_created", "HR created a template")
+            else:
+                row = conn.execute(
+                    """SELECT * FROM recruitment.job_rule_templates
+                       WHERE (org_id,author_id,request_key)=(%s,%s,%s)""", (org, user, key),
+                ).fetchone()
+                self.match(row, digest)
+            return self.template_view(row)
+
+    def templates(self, actor, active, cursor, limit):
+        with self.intake.transaction(actor.org_id) as conn:
+            self.creator(conn, actor)
+            rows = conn.execute(
+                """SELECT * FROM recruitment.job_rule_templates WHERE org_id=%s AND id>%s
+                   AND active=coalesce(%s::boolean,active) ORDER BY id LIMIT %s""",
+                (actor.org_id, cursor, active, limit + 1),
+            ).fetchall()
+            return {"items": [self.template_view(row) for row in rows[:limit]],
+                    "nextCursor": str(rows[limit-1]["id"]) if len(rows)>limit else None}
+
+    def template(self, actor, template_id):
+        with self.intake.transaction(actor.org_id) as conn:
+            self.creator(conn, actor)
+            row = conn.execute(
+                "SELECT * FROM recruitment.job_rule_templates WHERE (org_id,id)=(%s,%s)",
+                (actor.org_id, template_id),
+            ).fetchone()
+            if not row:
+                raise IntakeError(404, "resource_not_found")
+            return self.template_view(row)
+
+    def deactivate_template(self, actor, template_id, key, payload):
+        with self.intake.transaction(actor.org_id) as conn:
+            user = self.creator(conn, actor)
+            scope = (actor.org_id, template_id)
+            row = conn.execute(
+                "SELECT * FROM recruitment.job_rule_templates WHERE (org_id,id)=(%s,%s) FOR UPDATE", scope,
+            ).fetchone()
+            if not row:
+                raise IntakeError(404, "resource_not_found")
+            digest = fingerprint({"user": user, **payload})
+            if row["deactivation_key"] == key:
+                if row["deactivation_fingerprint"] != digest:
+                    raise IntakeError(409, "idempotency_conflict")
+                return self.template_view(row)
+            if row["version"] != payload["expectedVersion"]:
+                raise IntakeError(409, "stale_version")
+            if not row["active"]:
+                raise IntakeError(409, "invalid_transition")
+            row = conn.execute(
+                """UPDATE recruitment.job_rule_templates SET active=false,version=version+1,updated_at=now(),
+                   deactivation_key=%s,deactivation_fingerprint=%s WHERE (org_id,id)=(%s,%s) RETURNING *""",
+                (key, digest, *scope),
+            ).fetchone()
+            self.template_audit(conn, row, user, "job_rule_template_deactivated", payload["reason"])
+            return self.template_view(row)
+
     def create(self, actor, key, payload):
         org_id, digest = actor.org_id, fingerprint(payload)
         with self.intake.transaction(org_id) as conn:
@@ -64,8 +149,8 @@ class JobService:
                 "INSERT INTO recruitment.job_hr_grants(org_id,job_id,user_id) VALUES (%s,%s,%s)",
                 (org_id, job_id, user),
             )
-            self.save_version(conn, org_id, job_id, 1, user, key, payload)
-            self.audit(conn, org_id, job_id, user, "job_created", "HR created a draft", {"version": 1})
+            state = self.save_version(conn, org_id, job_id, 1, user, key, payload)
+            self.audit(conn, org_id, job_id, user, "job_created", "HR created a draft", state)
             return self.read_summary(conn, org_id, job_id)
 
     def add_draft(self, actor, job_id, key, payload):
@@ -83,9 +168,9 @@ class JobService:
             summary = self.read_summary(conn, org_id, job_id)
             self.require_latest(summary, payload["expectedVersion"])
             version = summary["latestVersion"] + 1
-            self.save_version(conn, org_id, job_id, version, job["user_id"], key, payload)
+            state = self.save_version(conn, org_id, job_id, version, job["user_id"], key, payload)
             self.audit(conn, org_id, job_id, job["user_id"], "job_draft_created",
-                       "HR created a new draft version", {"version": version})
+                       "HR created a new draft version", state)
             return self.version(conn, org_id, job_id, version)
 
     @staticmethod
@@ -101,19 +186,32 @@ class JobService:
             raise IntakeError(409, "idempotency_conflict")
 
     def save_version(self, conn, org_id, job_id, version, user, key, payload):
+        digest = fingerprint(payload)
+        if "templateId" in payload:
+            # JSONB decoding gives independent lists. Lock through the version insert.
+            template = conn.execute(
+                """SELECT requirements,dimensions FROM recruitment.job_rule_templates
+                   WHERE (org_id,id)=(%s,%s) AND active FOR SHARE""", (org_id, int(payload["templateId"])),
+            ).fetchone()
+            if not template:
+                raise IntakeError(404, "resource_not_found")
+            payload = {**template, **payload}
         salary = payload.get("salaryRange") or {}
         conn.execute(
             """INSERT INTO recruitment.job_versions(org_id,job_id,version,title,jd,openings,salary_min,salary_max,
                author_id,request_key,request_fingerprint) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
             (org_id, job_id, version, payload["title"], payload["jd"], payload["openings"], salary.get("min"),
-             salary.get("max"), user, key, fingerprint(payload)),
+             salary.get("max"), user, key, digest),
         )
         suggestions = [
             {"description": text, "kind": "preferred"}
             for text in [re.sub(r"^[-•*0-9.) ]+", "", line.strip())[:300] for line in payload["jd"].splitlines()]
             if len(text) > 5
         ][:20]
-        for requirement in payload.get("requirements") or suggestions:
+        requirements = payload.get("requirements")
+        if not requirements and "templateId" not in payload:
+            requirements = suggestions
+        for requirement in requirements:
             rule = {field: requirement[field] for field in ("accept", "reject", "fields")} if requirement.get("accept") else None
             if rule and "matchMode" in requirement:
                 rule["matchMode"] = requirement["matchMode"]
@@ -129,6 +227,11 @@ class JobService:
                    VALUES (%s,%s,%s,%s,%s,%s)""",
                 (org_id, job_id, version, dimension["name"], dimension["rubric"], dimension["weight"]),
             )
+
+        state = {"version": version}
+        if "templateId" in payload:
+            state["templateId"] = payload["templateId"]
+        return state
 
     def operation_receipt(self, conn, scope, payload):
         row = conn.execute(

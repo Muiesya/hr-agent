@@ -173,3 +173,30 @@ Worker 命令信封包含 `taskId, stepId, generation, operation, idempotencyKey
 
 - `summary` 按文件统计 `totalFiles`、`parsed`、`needsReview`、`failed`，按去重后的最新筛选任务统计 `tasksQueued`、`tasksRunning`、`tasksSucceeded`、`tasksFailed`、`tasksPaused`。
 - 每项包含 `fileId`、`status`、`errorCode`、`applicationId`、该申请最新筛选任务的 `taskId`、`taskStatus`、`taskErrorCode`，以及当前有效分流的 `activeRoute` 和 `currentRunId`。ID 使用字符串，缺失值为 null。取消任务在明细中显示 `cancelled`。手动重评分流后更新当前分流和评估 ID，不新增筛选任务计数。
+
+## 可选员工会话
+
+启用 `HR_AGENT_SESSION_AUTH=1` 后提供以下三个端点，均无需 `Idempotency-Key`。组织 ID 使用十进制字符串。
+
+| 方法和路径 | 输入 | 成功响应 |
+| --- | --- | --- |
+| POST /api/v1/auth/session | JSON `{orgId, token}`，token 为有效 HR 或管理员签名令牌 | 201，设置新 Cookie、吊销携带的旧会话，返回 `{orgId, role, expiresAt, csrfToken}` |
+| GET /api/v1/auth/session | 有效 Cookie | 200，返回同一结构，读取不续期 |
+| POST /api/v1/auth/logout | 有效 Cookie 和 `X-CSRF-Token` | 204，吊销并清除 Cookie |
+
+无效会话或换取凭证返回 `401 authentication_required`。业务接口出现 Authorization 头时仅检查 Bearer。使用 Cookie 的写操作要求 `X-CSRF-Token` 等于当前会话返回值，提供的 Origin 与 Referer 均须同源，失败返回 `403 operation_forbidden`。登录同样检查来源。公开投递和回执只接受 Bearer，邮件回调独立验签。
+
+## 岗位规则模板
+
+以下路径相对 `/api/v1/organizations/{orgId}`。本组织每位有效 HR 均可查看、创建和停用。两个 POST 均需 `Idempotency-Key`。单条响应包括 `id, name, description, requirements, dimensions, active, version, createdAt, updatedAt`。
+
+| 方法和路径 | 输入与结果 |
+| --- | --- |
+| POST /job-rule-templates | `{name, description?, requirements, dimensions}`，名称 1–160 字、描述最多 2000 字。沿用岗位规则和维度校验，分别 0–100 项和 1–100 项。201，初始版本 1 |
+| GET /job-rule-templates | 可选 active、cursor、limit，默认 25，上限 100。按 ID 升序，cursor 为上一页末条 ID，返回 `{items, nextCursor}` |
+| GET /job-rule-templates/{templateId} | 200，含停用模板 |
+| POST /job-rule-templates/{templateId}/deactivations | `{expectedVersion, reason}`，200，active 变为 false，版本加一 |
+
+同键内容冲突返回 `409 idempotency_conflict`，过期版本返回 `409 stale_version`，再次停用已停用的当前版本返回 `409 invalid_transition`。跨组织、无权限、不存在或套用已停用模板返回 `404 resource_not_found`。
+
+`POST /jobs` 和 `POST /jobs/{jobId}/versions` 可选传入 `templateId`。省略的 requirements 和 dimensions 分别从模板复制，显式数组（含空数组）覆盖对应字段。未指定模板时保留原有 JD 建议逻辑和请求指纹。套用仅在创建版本时发生，后续模板变更不影响已建版本和评估快照。

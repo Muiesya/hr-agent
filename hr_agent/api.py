@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .ingest import IntakeError
 from .resume import MAX_BYTES
+from .sessions import COOKIE
 
 RESOURCE_ID = Annotated[str, Field(pattern=r"^[1-9][0-9]{0,17}$")]
 IDEMPOTENCY_KEY = Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=128, pattern=r"^[!-~]+$")]
@@ -19,6 +20,11 @@ IDEMPOTENCY_KEY = Annotated[str, Header(alias="Idempotency-Key", min_length=1, m
 
 class Input(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class Login(Input):
+    org_id: RESOURCE_ID = Field(alias="orgId")
+    token: str = Field(min_length=1, max_length=4096)
 
 
 class FileDeclaration(Input):
@@ -67,7 +73,7 @@ def request_error(code, http_status):
 
 
 def create_app(service, tokens, evaluation=None, routing=None, hr_review=None, communications=None, jobs=None, *, erasure=None, admin=None,
-               auto_pipeline=None):
+               auto_pipeline=None, sessions=None):
     @asynccontextmanager
     async def lifespan(app):
         auto_pipeline.start()
@@ -88,7 +94,24 @@ def create_app(service, tokens, evaluation=None, routing=None, hr_review=None, c
     async def validation_error(_request, _error):
         return request_error("invalid_request", 400)
 
-    def actor(authorization: Annotated[str | None, Header()] = None):
+    if sessions is not None:
+        @app.post("/api/v1/auth/session", status_code=201)
+        def login(body: Login, request: Request, response: Response):
+            response.headers["Cache-Control"] = "no-store"
+            return sessions.login(request, response, int(body.org_id), body.token)
+
+        @app.get("/api/v1/auth/session")
+        def current_session(request: Request, response: Response):
+            response.headers["Cache-Control"] = "no-store"
+            return sessions.read(request)
+
+        @app.post("/api/v1/auth/logout", status_code=204)
+        def logout(request: Request, response: Response):
+            sessions.read(request, logout=True)
+            response.delete_cookie(COOKIE, path="/", secure=sessions.secure, httponly=True, samesite="lax")
+
+    def bearer(request: Request):
+        authorization = request.headers.get("authorization")
         prefix, _, token = (authorization or "").partition(" ")
         if prefix.lower() == "bearer":
             try:
@@ -96,6 +119,11 @@ def create_app(service, tokens, evaluation=None, routing=None, hr_review=None, c
             except ValueError:
                 pass
         raise IntakeError(401, "authentication_required")
+
+    def actor(request: Request):
+        if "authorization" in request.headers or sessions is None:
+            return bearer(request)
+        return sessions.read(request, business=True)
 
     def hr_actor(org_id: RESOURCE_ID, identity=Depends(actor)):
         if identity.kind != "hr" or identity.org_id != int(org_id):
@@ -121,7 +149,7 @@ def create_app(service, tokens, evaluation=None, routing=None, hr_review=None, c
 
     @app.post(public_scope + "/upload-sessions", status_code=201)
     def declare_public(public_job_key: str, body: UploadDeclaration, key: IDEMPOTENCY_KEY,
-                       response: Response, identity=Depends(actor)):
+                       response: Response, identity=Depends(bearer)):
         result = service.declare(identity, key, body.model_dump(by_alias=True)["files"], public_key=public_job_key)
         response.headers["Location"] = result["uploads"][0]["uploadUrl"]
         return result
@@ -160,7 +188,7 @@ def create_app(service, tokens, evaluation=None, routing=None, hr_review=None, c
 
     @app.post(public_scope + "/applications", status_code=202)
     def submit_public(public_job_key: str, body: PublicSubmission, key: IDEMPOTENCY_KEY, response: Response,
-                      identity=Depends(actor)):
+                      identity=Depends(bearer)):
         if jobs is not None and body.privacy_notice_version != jobs.privacy_version:
             raise IntakeError(409, "stale_privacy_notice")
         batch_id = service.submit(identity, key, body.model_dump(by_alias=True), public_key=public_job_key)
@@ -175,7 +203,7 @@ def create_app(service, tokens, evaluation=None, routing=None, hr_review=None, c
         return {"id": str(batch_id), "status": "processing", "statusUrl": status_url, "statusToken": status_token}
 
     @app.get("/api/v1/public/submissions/{receipt_id}")
-    def status_public(receipt_id: RESOURCE_ID, identity=Depends(actor)):
+    def status_public(receipt_id: RESOURCE_ID, identity=Depends(bearer)):
         if identity.kind != "receipt":
             raise IntakeError(404, "resource_not_found")
         return service.status(identity, int(receipt_id))
@@ -223,6 +251,6 @@ def create_app(service, tokens, evaluation=None, routing=None, hr_review=None, c
         from .jobs_api import install_job_routes
         from .web_views import install_web
 
-        install_job_routes(app, jobs, hr_actor, actor)
+        install_job_routes(app, jobs, hr_actor, bearer)
         install_web(app)
     return app

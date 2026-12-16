@@ -47,7 +47,15 @@ class Dimension(Input):
     weight: float = Field(ge=0, le=1, allow_inf_nan=False)
 
 
+class Template(Input):
+    name: str = Field(min_length=1, max_length=160)
+    description: str = Field(default="", max_length=2000)
+    requirements: list[Requirement] = Field(max_length=100)
+    dimensions: list[Dimension] = Field(min_length=1, max_length=100)
+
+
 class JobDraft(Input):
+    template_id: RESOURCE_ID | None = Field(alias="templateId", default=None)
     title: str = Field(min_length=1, max_length=160)
     jd: str = Field(min_length=1, max_length=16000)
     openings: int = Field(ge=1, le=1000, strict=True)
@@ -66,6 +74,12 @@ def job_payload(body):
     for requirement in payload["requirements"]:
         if requirement["matchMode"] == "exact":
             del requirement["matchMode"]
+    if payload.get("templateId") is None:
+        payload.pop("templateId", None)
+    else:
+        for field in ("requirements", "dimensions"):
+            if field not in body.model_fields_set:
+                del payload[field]
     return payload
 
 
@@ -84,6 +98,25 @@ class Invitation(Input):
 def install_job_routes(app, service, hr_actor, actor):
     jobs = "/api/v1/organizations/{org_id}/jobs"
     job = jobs + "/{job_id}"
+
+    templates = "/api/v1/organizations/{org_id}/job-rule-templates"
+
+    @app.post(templates, status_code=201)
+    def create_template(body: Template, key: IDEMPOTENCY_KEY, identity=Depends(hr_actor)):
+        return service.create_template(identity, key, job_payload(body))
+
+    @app.get(templates)
+    def list_templates(active: bool | None = None, cursor: RESOURCE_ID | None = None,
+                       limit: Annotated[int, Query(ge=1, le=100)] = 25, identity=Depends(hr_actor)):
+        return service.templates(identity, active, int(cursor or 0), limit)
+
+    @app.get(templates + "/{template_id}")
+    def get_template(template_id: RESOURCE_ID, identity=Depends(hr_actor)):
+        return service.template(identity, int(template_id))
+
+    @app.post(templates + "/{template_id}/deactivations")
+    def deactivate_template(template_id: RESOURCE_ID, body: CloseJob, key: IDEMPOTENCY_KEY, identity=Depends(hr_actor)):
+        return service.deactivate_template(identity, int(template_id), key, body.model_dump(by_alias=True))
 
     @app.get(jobs)
     def list_jobs(status: Literal["draft", "open", "closed"] | None = None, cursor: RESOURCE_ID | None = None,

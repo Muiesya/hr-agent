@@ -102,19 +102,21 @@ export function node(tag, text, className) {
   return element;
 }
 
-export async function api(path, token, { method = "GET", data, key, contentType } = {}) {
+export async function api(path, token, { method = "GET", data, key, contentType, signal } = {}) {
   const headers = new Headers();
   if (token) headers.set("Authorization", "Bearer " + token);
   if (key) headers.set("Idempotency-Key", key);
   if (data !== undefined) headers.set("Content-Type", contentType || "application/json");
   const response = await fetch(path, {
-    method, headers, body: data === undefined ? undefined : contentType ? data : JSON.stringify(data),
+    method, headers, signal, body: data === undefined ? undefined : contentType ? data : JSON.stringify(data),
     cache: "no-store",
   });
   if (!response.ok) {
     const result = await response.json().catch(() => ({}));
     const code = result.error?.code;
-    throw Error(Object.hasOwn(messages, code) ? messages[code] : "操作未完成，请刷新或稍后重试。");
+    const error = Error(Object.hasOwn(messages, code) ? messages[code] : "操作未完成，请刷新或稍后重试。");
+    error.status = response.status;
+    throw error;
   }
   if (response.status === 204) return null;
   return response.json();

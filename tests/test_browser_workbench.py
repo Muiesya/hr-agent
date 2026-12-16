@@ -225,7 +225,13 @@ def test_browser_job_publication_and_mobile_application(prepared_app, tmp_path):
             })
             with desktop.expect_response(lambda reply: reply.url.endswith("/imports")) as imported:
                 desktop.get_by_role("button", name="上传", exact=True).click()
-            intake.process_batch(org, int(imported.value.json()["id"]))
+            batch_id = imported.value.json()["id"]
+            with desktop.expect_response(lambda r: r.url.endswith(f"/imports/{batch_id}")) as pending:
+                pass
+            assert pending.value.json()["status"] != "processed"
+            intake.process_batch(org, int(batch_id))
+            expect(desktop.locator("#candidate-list")).to_contain_text("Browser Sam")
+            expect(desktop.get_by_role("status")).to_contain_text("疑重文件 0 份")
             panel = desktop.locator("#merge-panel")
             panel.locator("summary").click()
             expect(panel.locator('input[inputmode="numeric"]')).to_have_count(0)
@@ -245,6 +251,25 @@ def test_browser_job_publication_and_mobile_application(prepared_app, tmp_path):
             assert (body["sourceCandidateId"], body["targetCandidateId"]) == expected
             expect(desktop.get_by_role("status")).to_have_text("合并复核已记录。")
             assert_no_horizontal_overflow(desktop)
+            assert not problems, problems
+            stopped = []
+
+            def missing_batch(route):
+                stopped.append(route.request.url)
+                route.fulfill(status=404, json={"error": {"code": "resource_not_found"}})
+
+            desktop.route("**/imports/*", missing_batch)
+            desktop.locator("#upload-resumes").set_input_files({
+                "name": "missing.docx",
+                "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "buffer": make_docx(["Name: Missing"]),
+            })
+            desktop.get_by_role("button", name="上传", exact=True).click()
+            expect(desktop.locator("#workflow-error")).to_contain_text("记录不存在或无权查看")
+            desktop.wait_for_timeout(1300)
+            assert len(stopped) == 1
+            assert problems == [f"404 {stopped[0]}"]
+            problems.clear()
             assert not problems, problems
         finally:
             browser.close()
@@ -336,6 +361,14 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, scena
             desktop.get_by_role("button", name="标记拒绝测试").click()
             workbench.confirm_reason("已确认候选人拒绝测试")
             expect(desktop.get_by_text("拒绝测试 · 暂无回复")).to_be_visible()
+            if scenario == "revise":
+                def multiple_accounts(route):
+                    response = route.fetch()
+                    data = response.json()
+                    data["items"].insert(0, {"id": "999999", "name": "备用账号"})
+                    route.fulfill(response=response, json=data)
+
+                desktop.route("**/communication-accounts", multiple_accounts)
             desktop.get_by_label("人工证据原文").fill("电话核实了交付事实")
             literal = '<img src="/not-an-asset" onerror="alert(1)">'
             desktop.get_by_label("验证说明").fill(literal)
@@ -346,9 +379,12 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, scena
                 desktop.get_by_role("button", name="发起评估").click()
             run_id = int(accepted.value.json()["runId"])
             expect(desktop.get_by_role("status")).to_contain_text("评估已提交")
+            with desktop.expect_response(lambda r: r.url.endswith(f"/evaluations/{run_id}")) as pending:
+                pass
+            assert pending.value.json()["status"] != "complete"
             evaluation.process(org, run_id)
             assert routing.route_run(org, run_id)["route"] == "hr_review"
-            desktop.get_by_role("button", name="刷新", exact=True).click()
+            expect(desktop.get_by_role("status")).to_contain_text("评估已完成")
             requirement = desktop.get_by_role("article").filter(has=desktop.get_by_role("heading", name="Python", exact=True))
             expect(requirement.get_by_text("硬性条件", exact=True)).to_be_visible()
             expect(requirement.get_by_text("满足", exact=True)).to_be_visible()
@@ -381,10 +417,25 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, scena
 
             desktop.get_by_label("意向", exact=True).check()
             desktop.get_by_label("到岗时间", exact=True).check()
-            desktop.get_by_role("button", name="开始邮件沟通").click()
+            account = desktop.locator("#thread-account")
+            if scenario == "revise":
+                expect(account).to_be_visible()
+                account.select_option(index=1)
+            else:
+                expect(account).to_be_hidden()
+                expect(account.locator("option")).to_have_count(1)
+            selected = account.input_value()
+            assert selected
+            writes = []
+            desktop.on("request", lambda req: writes.append(req) if req.method == "POST" else None)
             desktop.get_by_label("收件邮箱").fill("browser-casey@example.invalid")
             desktop.get_by_label("首次联系正文").fill("您好，想确认您的入职安排。")
             desktop.get_by_role("button", name="保存首次联系草稿").click()
+            expect(desktop.get_by_role("button", name="批准此版本")).to_be_visible()
+            assert [r.url.split("/")[-1] for r in writes] == ["threads", "outbound-actions"]
+            assert writes[0].post_data_json["accountId"] == selected
+            assert writes[1].url.endswith(f"/threads/{writes[0].response().json()['id']}/outbound-actions")
+            assert not writes[1].response().json().get("taskId")
             desktop.get_by_role("button", name="驳回此版本").click()
             workbench.confirm_reason("需要调整措辞")
             expect(desktop.get_by_text("草稿 · 已驳回", exact=True)).to_be_visible()
@@ -402,6 +453,7 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, scena
                 route.fulfill(response=response, json=task)
 
             desktop.route("**/tasks/*", task_diagnostics, times=1)
+            expect(desktop.get_by_role("button", name="查询任务状态")).to_be_hidden()
             desktop.get_by_text("派发进度", exact=True).click()
             desktop.get_by_role("button", name="查询任务状态").click()
             expect(desktop.get_by_text(re.compile(r"^任务 \d+ · 排队中$"))).to_be_visible()

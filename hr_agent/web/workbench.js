@@ -98,6 +98,79 @@ function request(connection, path, options) {
   return api(sameOrigin(path), connection.token, options);
 }
 
+const polls = new Map();
+
+function stopPoll(kind) {
+  const poll = polls.get(kind);
+  if (!poll) return;
+  polls.delete(kind);
+  clearTimeout(poll.timer);
+  poll.controller?.abort();
+}
+
+function stopPolling() {
+  for (const kind of polls.keys()) stopPoll(kind);
+}
+
+window.addEventListener("pagehide", stopPolling);
+document.addEventListener("visibilitychange", () => {
+  for (const poll of polls.values()) {
+    clearTimeout(poll.timer);
+    if (document.hidden) poll.controller?.abort();
+    else poll.schedule?.();
+  }
+});
+
+function beginPoll(kind, work) {
+  stopPoll(kind);
+  const poll = { attempts: 0 };
+  polls.set(kind, poll);
+  const current = () => polls.get(kind) === poll && job === work;
+  return (path, terminal, finish) => {
+    if (!current()) return;
+    notice(kind + "已提交，正在等待处理。");
+    poll.schedule = () => {
+      if (!current() || document.hidden || poll.controller) return;
+      if (poll.attempts >= 30) {
+        stopPoll(kind);
+        notice(kind + "等待超时，请稍后刷新查看。", true);
+        return;
+      }
+      poll.timer = setTimeout(check, Math.min(500 * 2 ** poll.attempts, 5000));
+    };
+    async function check() {
+      if (!current() || document.hidden) return;
+      poll.attempts++;
+      poll.controller = new AbortController();
+      let result;
+      try {
+        const signal = AbortSignal.any([poll.controller.signal, AbortSignal.timeout(15000)]);
+        result = await request(work.session, path, { signal });
+      } catch (error) {
+        if (!current()) return;
+        if (error.status === 401 || error.status === 404) {
+          stopPoll(kind);
+          notice(kind + (error.status === 401 ? "查询授权失效，请重新连接。" : "记录不存在或无权查看。"), true);
+          return;
+        }
+      } finally {
+        poll.controller = null;
+      }
+      if (!current()) return;
+      if (!result || !terminal.includes(result.status)) return poll.schedule();
+      poll.schedule = null;
+      try {
+        await finish(result);
+      } catch (error) {
+        if (current()) notice(error.message, true);
+      } finally {
+        if (current()) stopPoll(kind);
+      }
+    }
+    poll.schedule();
+  };
+}
+
 function option(label, value) {
   const element = node("option", label);
   element.value = value;
@@ -182,6 +255,7 @@ async function loadJobs(connection) {
 }
 
 async function selectJob(connection, id) {
+  stopPolling();
   const stamp = ++jobLoad;
   const details = await request(connection, connection.root + "/jobs/" + id);
   if (connection !== session || stamp !== jobLoad) return;
@@ -283,6 +357,7 @@ async function loadRouteCounts(work, stamp) {
 }
 
 async function selectCandidate(work, id, preferredRun = null) {
+  if (candidate?.item.id !== id) stopPoll("评估");
   const stamp = ++candidateLoad;
   const previous = candidate?.item.id === id ? candidate : null;
   const base = work.session.root + "/applications/" + id;
@@ -505,7 +580,7 @@ async function revealEvidence(state, id, trigger, highlightTerms = []) {
       const { paragraph, page } = result.locator;
       const position = paragraph ? "第 " + paragraph + " 段" : page ? "第 " + page + " 页" :
         result.responseRound ? "第 " + result.responseRound + " 轮回复" : "见原文";
-      const details = node("details");
+      const details = node("details", undefined, "workbench-detail");
       details.append(node("summary", "原始位置详情"), node("code", JSON.stringify(result.locator), "evidence-locator"));
       meta.append(node("p", "位置 · " + position), details);
     }
@@ -660,10 +735,16 @@ async function loadMail(state) {
   const previous = select.value;
   select.replaceChildren(...accounts.items.map((account) => option(account.name, account.id)));
   if (accounts.items.some((account) => account.id === previous)) select.value = previous;
+  select.parentElement.hidden = accounts.items.length <= 1;
+  form.querySelector("button").hidden = !cards.length;
   if (!accounts.items.length) select.append(option("暂无授权账号", ""));
   form.hidden = state.item.status === "withdrawn" || !accounts.items.length;
   byId("threads").replaceChildren(...cards);
-  if (!cards.length) byId("threads").append(node("p", accounts.items.length ? "尚未开启邮件会话。" : "暂无授权发件账号。", "secondary"));
+  if (!cards.length && !form.hidden) {
+    byId("threads").append(node("p", "填写补问邮件，保存后需人工批准才会发送。", "secondary"), draftForm(state));
+  } else if (!cards.length) {
+    byId("threads").append(node("p", "暂无邮件沟通。", "secondary"));
+  }
 }
 
 function draftForm(state, path, previous) {
@@ -696,6 +777,14 @@ function draftForm(state, path, previous) {
   onSubmit(form, async (values) => {
     const payload = { recipient: values.get("recipient"), body: values.get("body"), mode: previous?.mode || "first_contact" };
     if (previous) payload.previousActionId = previous.id;
+    if (candidate !== state) throw Error("候选人已切换，请重新检查邮件。");
+    if (!path) {
+      const settings = byId("thread-form");
+      const thread = await createThread(state, new FormData(settings));
+      path = state.work.session.root + "/threads/" + thread.id;
+      if (candidate !== state) return;
+      settings.hidden = true;
+    }
     await post(state.work.session, path + "/outbound-actions", payload);
     await loadMail(state);
     notice("邮件草稿已保存。", false, "success");
@@ -753,15 +842,15 @@ async function renderThread(state, thread) {
   const path = connection.root + "/threads/" + thread.id;
   const [drafts, messages] = await Promise.all([request(connection, path + "/outbound-actions"), request(connection, path + "/messages")]);
   const card = node("article", undefined, "mail-card");
-  const modes = { agent: "自动邮件沟通", human: "人工会话", closed: "已关闭会话" };
+  const modes = { agent: "自动邮件沟通", human: "人工邮件沟通", closed: "邮件沟通已结束" };
   const header = node("div", undefined, "mail-card-header");
-  header.append(node("h3", modes[thread.mode] || "邮件会话"));
+  header.append(node("h3", modes[thread.mode] || "邮件沟通"));
   const editable = thread.mode === "agent" && state.item.status !== "withdrawn";
   if (editable) {
     header.append(action("人工接管", () => openReason("人工接管邮件会话", async (reason) => {
       await post(connection, path + "/takeovers", { expectedVersion: thread.version, reason });
       await Promise.all([loadMail(state), loadOpenAudit(state.work)]);
-      notice("已切换为人工会话。", false, "success");
+      notice("已切换为人工邮件沟通。", false, "success");
     }, "接管后系统不再自动起草或跟进此会话。"), "outline btn-sm"));
   }
   card.append(header);
@@ -795,7 +884,7 @@ async function renderThread(state, thread) {
       }, "outline btn-sm"));
     }
     if (draft.taskId) {
-      const progress = node("details");
+      const progress = node("details", undefined, "workbench-detail");
       progress.append(node("summary", "派发进度"), taskPanel(state, draft.taskId));
       row.append(progress);
     }
@@ -819,6 +908,7 @@ onSubmit(byId("connect-form"), async (values) => {
   byId("new-job").disabled = true;
   byId("jobs").replaceChildren();
   const connection = { root: "/api/v1/organizations/" + encodeURIComponent(values.get("organization")), token: values.get("token") };
+  stopPolling();
   session = connection;
   await loadJobs(connection);
   byId("connect-form").reset();
@@ -1056,13 +1146,24 @@ onSubmit(byId("upload-form"), async (data) => {
   const work = job;
   const files = data.getAll("resumes").filter((item) => item.size > 0);
   if (!files.length) throw Error("请选择至少一份简历。");
+  const watch = beginPoll("简历", work);
   const manifest = await uploadFiles(jobPath(work), work.session.token, files);
-  await post(work.session, jobPath(work) + "/imports", manifest);
-  if (work === job) byId("upload-form").reset();
-  notice("简历已提交，处理完毕后可刷新查看。", false, "success");
+  if (work !== job) return;
+  const path = jobPath(work) + "/imports";
+  const batch = await post(work.session, path, manifest);
+  if (work !== job) return;
+  byId("upload-form").reset();
+  watch(path + "/" + batch.id, ["processed", "failed"], async (result) => {
+    const duplicates = result.files.filter((file) => file.errorCode === "possible_duplicate").length;
+    const failures = result.files.filter((file) => file.status === "failed").length;
+    notice("简历处理完成，疑重文件 " + duplicates + " 份，失败 " + failures + " 份。",
+      result.status === "failed", duplicates || failures ? "warning" : "success");
+    await loadCandidates(work);
+  });
 });
 let mergeLoad = 0;
-byId("merge-panel").addEventListener("toggle", () => {
+byId("merge-panel").addEventListener("toggle", refreshMergeOptions);
+function refreshMergeOptions() {
   const stamp = ++mergeLoad;
   const work = job;
   if (!work || !byId("merge-panel").open) return;
@@ -1071,7 +1172,7 @@ byId("merge-panel").addEventListener("toggle", () => {
   runAction(async () => {
     let cursor;
     do {
-      const query = cursor ? "?" + new URLSearchParams({ cursor }) : "";
+      const query = "?" + new URLSearchParams(cursor ? { limit: 100, cursor } : { limit: 100 });
       const result = await request(work.session, jobPath(work) + "/applications" + query);
       if (work !== job || stamp !== mergeLoad) return;
       for (const item of result.items) {
@@ -1081,17 +1182,19 @@ byId("merge-panel").addEventListener("toggle", () => {
       cursor = result.nextCursor;
     } while (cursor);
   });
-});
+}
 onSubmit(byId("merge-form"), async (data) => {
   const work = job;
   const sourceCandidateId = data.get("sourceId");
   const targetCandidateId = data.get("targetId");
+  if (!sourceCandidateId || !targetCandidateId) throw Error("请选择两份候选人档案。");
   if (sourceCandidateId === targetCandidateId) throw Error("重复档案与保留主档案必须不同。");
   await post(work.session, jobPath(work) + "/candidate-merge-reviews", {
     sourceCandidateId, targetCandidateId, decision: data.get("decision"), reason: data.get("reason"),
   });
   if (work === job) {
     byId("merge-form").reset();
+    refreshMergeOptions();
     await Promise.all([loadCandidates(work), loadOpenAudit(work)]);
   }
   notice("合并复核已记录。", false, "success");
@@ -1108,11 +1211,15 @@ byId("evaluation-select").addEventListener("change", () => runAction(async () =>
 }));
 bindButton("evaluate", async () => {
   const state = candidate;
-  const accepted = await post(state.work.session, applicationPath(state) + "/evaluations", {
+  const watch = beginPoll("评估", state.work);
+  const path = applicationPath(state) + "/evaluations";
+  const accepted = await post(state.work.session, path, {
     jobVersion: state.work.currentVersion, expectedVersion: state.item.version,
   });
-  await refreshCandidate(state, accepted.runId);
-  notice("评估已提交，处理完毕后可刷新查看。", false, "success");
+  watch(path + "/" + accepted.runId, ["complete", "failed"], async (result) => {
+    notice(result.status === "failed" ? "评估失败，请查看评估详情。" : "评估已完成。", result.status === "failed");
+    await refreshCandidate(candidate, accepted.runId);
+  });
 });
 byId("withdraw").addEventListener("click", () => {
   const state = candidate;
@@ -1220,10 +1327,14 @@ decisionForm.addEventListener("submit", async (event) => {
     decisionForm.inert = reviewForm.inert = false;
   }
 });
+function createThread(state, data) {
+  return post(state.work.session, applicationPath(state) + "/threads", { accountId: data.get("account"),
+    standardTopics: data.getAll("topics") });
+}
+
 onSubmit(byId("thread-form"), async (data) => {
   const state = candidate;
-  await post(state.work.session, applicationPath(state) + "/threads", { accountId: data.get("account"),
-    standardTopics: data.getAll("topics") });
+  await createThread(state, data);
   await Promise.all([loadMail(state), loadOpenAudit(state.work)]);
   notice("已开始邮件沟通。", false, "success");
 });

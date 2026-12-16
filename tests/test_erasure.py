@@ -197,6 +197,7 @@ def test_at12_erasure_applies_to_candidate_artifacts_and_preserves_history(mail_
     role = "erasure_test_" + uuid4().hex
     other_role = "no_erasure_grant_" + uuid4().hex
     with psycopg.connect(admin_dsn) as connection:
+        lock_runtime_grants(connection)
         job = connection.execute("SELECT job_id FROM recruitment.applications WHERE (org_id,id)=(%s,%s)",
                                  (org, seed_app)).fetchone()[0]
         other_job = connection.execute("INSERT INTO recruitment.jobs(org_id,status) VALUES (%s,'open') RETURNING id",

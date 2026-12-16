@@ -94,8 +94,23 @@ function sameOrigin(path) {
   return url.href;
 }
 
+async function authenticated(connection, operation) {
+  if (connection !== session) throw Error("请重新连接工作台。");
+  try {
+    return await operation();
+  } catch (error) {
+    if (error.status === 401 && connection.csrfToken && connection === session) {
+      resetWorkbench();
+      byId("connection").open = true;
+      notice("会话已失效，请重新连接。", true);
+    }
+    throw error;
+  }
+}
+
 function request(connection, path, options) {
-  return api(sameOrigin(path), connection.token, { ...options, csrfToken: connection.csrfToken });
+  return authenticated(connection, () => api(sameOrigin(path), connection.token,
+    { ...options, csrfToken: connection.csrfToken }));
 }
 
 const polls = new Map();
@@ -237,12 +252,12 @@ onSubmit(byId("reason-form"), async (data) => {
   }
 });
 
-async function loadJobs(connection) {
+async function loadJobs(connection, initial) {
   const list = byId("jobs");
   list.setAttribute("aria-busy", "true");
   if (!list.children.length) list.replaceChildren(skeletonStack(2));
   try {
-    const result = await request(connection, connection.root + "/jobs");
+    const result = initial ?? await request(connection, connection.root + "/jobs");
     if (connection !== session) return;
     list.replaceChildren(...result.items.map((item) => {
       const button = action(item.title || "岗位 " + item.id, () => selectJob(connection, item.id));
@@ -935,18 +950,29 @@ async function restoreSession() {
 }
 restoreSession();
 
-byId("logout").addEventListener("click", async () => {
+byId("logout").addEventListener("click", async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
   try {
-    if (session.csrfToken) {
+    if (session?.csrfToken) {
       await api("/api/v1/auth/logout", null, { method: "POST", csrfToken: session.csrfToken });
     }
   } catch (error) {
-    if (error.status !== 401) return notice("退出登录失败，请稍后重试。", true);
+    if (error.status !== 401) {
+      button.disabled = false;
+      return notice("退出登录失败，请稍后重试。", true);
+    }
   }
   location.reload();
 });
 
-async function enterWorkbench({ orgId, token, csrfToken }) {
+function resetWorkbench() {
+  stopPolling();
+  closeEvidence(false);
+  for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+  if (session) session.csrfToken = undefined;
+  session = null;
+  byId("logout").hidden = true;
   job = candidate = null;
   ++jobLoad;
   ++candidateLoad;
@@ -954,12 +980,17 @@ async function enterWorkbench({ orgId, token, csrfToken }) {
   byId("job-workspace").hidden = true;
   byId("new-job").disabled = true;
   byId("jobs").replaceChildren();
+  byId("jobs").setAttribute("aria-busy", "false");
+}
+
+async function enterWorkbench({ orgId, token, csrfToken }) {
   const connection = { root: "/api/v1/organizations/" + encodeURIComponent(orgId), token, csrfToken };
-  stopPolling();
+  const initial = token ? await api(connection.root + "/jobs", token) : null;
+  resetWorkbench();
   session = connection;
   byId("logout").hidden = false;
   connectForm.reset();
-  await loadJobs(connection);
+  await loadJobs(connection, initial);
   if (connection !== session) return;
   byId("connection").open = false;
   byId("new-job").disabled = false;
@@ -1167,7 +1198,7 @@ onSubmit(byId("job-form"), async (values) => {
       ? "模板可能已停用，请刷新模板后重新选择。" : error.message;
     errorNotice.hidden = false;
   } finally {
-    editor.saving = false;
+    if (editor) editor.saving = false;
   }
 });
 
@@ -1266,7 +1297,8 @@ onSubmit(byId("upload-form"), async (data) => {
   const files = data.getAll("resumes").filter((item) => item.size > 0);
   if (!files.length) throw Error("请选择至少一份简历。");
   stopPoll("简历");
-  const manifest = await uploadFiles(jobPath(work), work.session.token, files, work.session.csrfToken);
+  const manifest = await authenticated(work.session, () =>
+    uploadFiles(jobPath(work), work.session.token, files, work.session.csrfToken));
   if (work !== job) return;
   const path = jobPath(work) + "/imports";
   const batch = await post(work.session, path, manifest);

@@ -50,6 +50,8 @@ Worker 消费服务端产生的任务引用，从数据库重新读取任务、�
 
 会话默认关闭。启用时 `HR_AGENT_SESSION_TTL_SECONDS` 取 1–86400 秒，默认 28800，两个布尔配置仅允许 0 或 1，配置无效时启动失败。生产保持 `HR_AGENT_SESSION_COOKIE_SECURE=1` 并使用 HTTPS，只有本地 HTTP 调试可设 0。反向代理须保留正确的外部协议和 Host，仅信任受控代理的转发头。
 
-`SSOProvider.verify` 当前使用 TokenCodec，不保存本地密码。登录时校验角色和组织成员关系，生成 32 字节随机秘密。Cookie `hr_agent_session` 包含组织 ID 和秘密，设置 HttpOnly、SameSite=Lax、Path=/ 和与会话一致的 Max-Age。数据库仅保存秘密的 SHA-256 摘要。组织前缀只用于事务内设置租户上下文，每次查询校验摘要、有效期、吊销标记，以及 active_org_member 返回的用户与会话用户是否一致。业务接口仍实时检查岗位授权，成员失效或授权撤销后访问对应资源返回 404。登录轮换与登出均软吊销并审计，审计不记录凭证。Cookie 写请求采用常数时间 CSRF 比较及同源检查。
+`SSOProvider.verify` 当前使用 TokenCodec，不保存本地密码。登录时校验角色和组织成员关系，生成 32 字节随机秘密。Cookie `hr_agent_session` 包含组织 ID 和秘密，设置 HttpOnly、SameSite=Lax、Path=/ 和与会话一致的 Max-Age。数据库仅保存秘密的 SHA-256 摘要。组织前缀只用于事务内设置租户上下文，登出仅要求会话摘要有效、未过期、未吊销且通过同源及 CSRF 校验，允许已停用成员撤销旧会话。其他会话查询还校验 active_org_member 返回的用户与会话用户是否一致。业务接口仍实时检查岗位授权，成员失效或授权撤销后访问对应资源返回 404。登录轮换与登出均软吊销并审计，审计不记录凭证。Cookie 写请求采用常数时间 CSRF 比较及同源检查。
+
+Cookie 模式下，浏览器上传（如 `PUT /api/v1/intake/uploads/{file_id}`）及其他写请求必须设置 `credentials: "same-origin"` 并携带 `X-CSRF-Token`。反向代理须保留外部 `Host`（含端口），转发一致的协议头，并让应用仅信任受控代理提供的协议，以便正确校验 `Origin`。未来若将 intake 与 admin 拆为独立进程，应评估分离 admin 会话写权限，限制各进程可创建和吊销的会话范围。
 
 `auth_sessions` 和 `job_rule_templates` 均启用并强制 RLS，tenant_scope 同时约束读取和写入。session_runtime.sql 给应用运行角色授予会话查询、插入、仅更新 revoked_at 和执行 active_org_member 的权限。jobs_runtime.sql 为模板授予查询、插入和指定列更新。两表均不授 DELETE。模板通过 job_creator 校验组织 HR 身份，无创建者限制。模板不包含岗位或候选人数据。套用时在事务内锁定有效模板并复制规则和维度，审计记录 templateId，版本与评估不会动态读取模板。

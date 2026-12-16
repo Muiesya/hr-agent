@@ -91,6 +91,25 @@ def test_session_authorization_and_default_off(staff, live_ingest, monkeypatch):
     assert client.get(SESSION).status_code == 401
 
 
+def test_inactive_member_logout(staff):
+    client, db, login, base = staff
+    csrf = client.post(SESSION, json=login).json()["csrfToken"]
+    cookie = client.cookies[COOKIE]
+    org = (login["orgId"],)
+    db.execute("UPDATE recruitment.org_memberships SET active=false WHERE org_id=%s", org)
+    assert client.get(SESSION).status_code == 401
+    assert client.post(LOGOUT).status_code == 403
+    headers = {"X-CSRF-Token": csrf}
+    assert client.post(LOGOUT, headers={**headers, "Origin": "https://evil.test"}).status_code == 403
+    assert client.post(LOGOUT, headers=headers).status_code == 204
+    assert COOKIE not in client.cookies
+    assert db.execute("SELECT revoked_at FROM recruitment.auth_sessions WHERE org_id=%s", org).fetchone()[0]
+    assert db.execute("SELECT action FROM recruitment.audit_logs WHERE org_id=%s AND action LIKE 'session_%%' "
+                      "ORDER BY id", org).fetchall() == [("session_created",), ("session_revoked",)]
+    db.execute("UPDATE recruitment.org_memberships SET active=true WHERE org_id=%s", org)
+    assert client.get(base + "/jobs", headers={"Cookie": f"{COOKIE}={cookie}"}).status_code == 401
+
+
 def test_templates_snapshot_and_deactivation(staff, live_ingest):
     client, db, login, base = staff
     _, _, codec, _, org, _, _ = live_ingest
@@ -119,6 +138,15 @@ def test_templates_snapshot_and_deactivation(staff, live_ingest):
     snapshot = post(job + "/versions", version, "version").json()
     assert snapshot["dimensions"][0]["name"] == "Design"
     assert post(job + "/versions", {**version, "dimensions": []}, "version").status_code == 409
+    events = db.execute("""SELECT action, after_values->>'templateId' FROM recruitment.audit_logs
+                           WHERE org_id=%s AND job_id=%s ORDER BY id""", (org, job.split("/")[-1])).fetchall()
+    assert events == [("job_created", tid), ("job_draft_created", tid)]
+    explicit = post(jobs, {**draft, "requirements": [{"kind": "required", "description": "SQL"}],
+                           "dimensions": [{"name": "Data", "rubric": "Queries", "weight": 1}]}, "explicit")
+    assert explicit.status_code == 201
+    details = client.get(jobs + "/" + explicit.json()["id"]).json()["details"]
+    assert details["requirements"][0]["description"] == "SQL"
+    assert details["dimensions"][0]["name"] == "Data"
     user = uuid.uuid4().hex
     uid = db.execute("INSERT INTO recruitment.users(subject_id) VALUES (%s) RETURNING id", (user,)).fetchone()[0]
     foreign = db.execute("INSERT INTO recruitment.organizations(name) VALUES (%s) RETURNING id", (user,)).fetchone()[0]
@@ -136,6 +164,8 @@ def test_templates_snapshot_and_deactivation(staff, live_ingest):
     assert post(stop, reason, Authorization=colleague).json() == result
     assert post(stop, {**reason, "reason": "changed"}, Authorization=colleague).status_code == 409
     assert post(stop, reason, "different").json()["error"]["code"] == "stale_version"
+    inactive = post(stop, {**reason, "expectedVersion": 2}, "inactive-again")
+    assert inactive.status_code == 409 and inactive.json()["error"]["code"] == "invalid_transition"
     assert client.get(templates + "?active=true").json()["items"] == [other]
     assert post(jobs, draft, "inactive").status_code == 404
     db.execute("UPDATE recruitment.job_rule_templates SET dimensions='[]' WHERE org_id=%s", (org,))

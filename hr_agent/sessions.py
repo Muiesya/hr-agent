@@ -116,7 +116,7 @@ class SessionService:
             ).fetchone()
             if not row:
                 raise IntakeError(401, "authentication_required")
-            if row["member"] != row["user_id"]:
+            if not logout and row["member"] != row["user_id"]:
                 if business:
                     raise IntakeError(404, "resource_not_found")
                 raise IntakeError(401, "authentication_required")

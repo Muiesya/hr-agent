@@ -22,6 +22,7 @@ from test_routing import routing_app
 @pytest.fixture
 def governance(mail_app):
     from hr_agent.admin import AdminService
+    from hr_agent.sessions import SessionService
 
     intake, evaluation, routing, hr, codec, hr_actor, hr_token, org, app_id, _, _, _, _, mail = mail_app
     dsn = os.environ["HR_AGENT_TEST_DSN"]
@@ -32,7 +33,8 @@ def governance(mail_app):
     with psycopg.connect(dsn) as conn:
         lock_runtime_grants(conn)
         conn.execute(sql.SQL("CREATE ROLE {} NOLOGIN").format(sql.Identifier(governance_role)))
-        for name, variable, role in [("admin_runtime.sql", "admin_role", governance_role),
+        for name, variable, role in [("session_runtime.sql", "intake_role", hr_role),
+                                     ("admin_runtime.sql", "admin_role", governance_role),
                                      ("jobs_runtime.sql", "intake_role", hr_role)]:
             source = (scripts / name).read_text(encoding="utf-8")
             conn.execute(source.replace(f':"{variable}"', sql.Identifier(role).as_string(conn)))
@@ -53,6 +55,7 @@ def governance(mail_app):
         conn.execute("INSERT INTO recruitment.job_hr_grants(org_id,job_id,user_id) VALUES (%s,%s,%s)", (org, other_job, hr_id))
     restricted = make_conninfo(dsn, options=f"-c role={governance_role}")
     app = create_app(intake, codec, evaluation, routing, hr, mail, JobService(intake, codec),
+                     sessions=SessionService(intake, codec, secure=False),
                      erasure=ErasureService(intake), admin=AdminService(restricted))
     with TestClient(app) as client:
         yield {
@@ -66,6 +69,13 @@ def governance(mail_app):
 
 def post(client, url, auth, key, payload=None):
     return client.post(url, headers={**auth, "Idempotency-Key": key}, json=payload)
+
+
+def test_admin_cookie_governance(governance):
+    s = governance
+    login = {"orgId": str(s["org"]), "token": s["admin"]["Authorization"].removeprefix("Bearer ")}
+    assert s["client"].post("/api/v1/auth/session", json=login).status_code == 201
+    assert s["client"].get(f"/api/v1/organizations/{s['org']}/admin/members").status_code == 200
 
 
 def test_admin_governs_own_members_grants_and_secret_references(governance):

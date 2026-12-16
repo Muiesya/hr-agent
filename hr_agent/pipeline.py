@@ -92,10 +92,10 @@ class AutoPipeline:
             rows = conn.execute(
                 """SELECT e.id,e.status FROM recruitment.evaluation_runs e
                    JOIN recruitment.applications a ON (a.org_id,a.id)=(e.org_id,e.application_id)
-                   WHERE e.org_id=%s AND e.run_key NOT LIKE 'screen:%%' AND (
+                   WHERE e.org_id=%s AND a.withdrawn_at IS NULL AND e.run_key NOT LIKE 'screen:%%' AND (
                      (e.status='pending' AND (e.retry_after IS NULL OR e.retry_after<=now())
                        AND (e.leased_until IS NULL OR e.leased_until<=now()))
-                     OR (e.status='complete' AND a.withdrawn_at IS NULL
+                     OR (e.status='complete'
                        AND NOT EXISTS (SELECT 1 FROM recruitment.routing_decisions d
                          WHERE d.org_id=e.org_id AND d.run_id=e.id)
                        AND NOT EXISTS (SELECT 1 FROM recruitment.evaluation_runs newer
@@ -106,6 +106,9 @@ class AutoPipeline:
         for row in rows:
             if self._stop.is_set():
                 return
-            if row["status"] == "pending":
-                self.runner.evaluation.process(org_id, row["id"])
-            self.runner.routing.route_run(org_id, row["id"])
+            try:
+                if row["status"] == "pending":
+                    self.runner.evaluation.process(org_id, row["id"])
+                self.runner.routing.route_run(org_id, row["id"])
+            except Exception:
+                logger.exception("Manual evaluation failed for org %s run %s", org_id, row["id"])

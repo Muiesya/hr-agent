@@ -232,10 +232,19 @@ def test_browser_job_publication_and_mobile_application(prepared_app, tmp_path):
             with desktop.expect_response(lambda reply: reply.url.endswith("/imports")) as imported:
                 desktop.get_by_role("button", name="上传", exact=True).click()
             batch_id = imported.value.json()["id"]
-            with desktop.expect_response(lambda r: r.url.endswith(f"/imports/{batch_id}")) as pending:
+            pipeline = f"**/imports/{batch_id}/pipeline-status"
+            with desktop.expect_response(pipeline) as pending:
                 pass
-            assert pending.value.json()["status"] != "processed"
+            assert pending.value.json()["batchStatus"] != "processed"
             intake.process_batch(org, int(batch_id))
+            with desktop.expect_response(pipeline) as gap:
+                pass
+            data = gap.value.json()
+            assert data["batchStatus"] == "processed" and data["items"][0]["taskStatus"] is None
+            expect(desktop.locator("#candidate-list")).not_to_contain_text("Browser Sam")
+            data["items"][0]["taskStatus"] = "succeeded"
+            data["summary"]["tasksSucceeded"] = 1
+            desktop.route(pipeline, lambda route: route.fulfill(json=data), times=1)
             expect(desktop.locator("#candidate-list")).to_contain_text("Browser Sam")
             expect(desktop.get_by_role("status")).to_contain_text("疑重文件 0 份")
             desktop.route("**/communication-accounts", lambda route: route.fulfill(
@@ -301,17 +310,44 @@ def test_browser_job_publication_and_mobile_application(prepared_app, tmp_path):
                 stopped.append(route.request.url)
                 route.fulfill(status=status, json=payload)
 
+            pipeline = "**/imports/*/pipeline-status"
+            desktop.route(pipeline, lambda route: route.fulfill(json={
+                "batchStatus": "processed", "summary": {"tasksQueued": 0, "tasksRunning": 0},
+                "items": [{"status": "parsed", "taskStatus": state} for state in ("failed", "paused")],
+            }), times=1)
+            upload_batch()
+            expect(desktop.get_by_role("status")).to_contain_text("筛选失败 1 份，暂停 1 份")
+
+            def unavailable(route):
+                route.fulfill(status=404, json={"error": {"code": "resource_not_found"}})
+
+            desktop.route(pipeline, unavailable, times=1)
+            with desktop.expect_response("**/imports") as accepted:
+                upload_batch()
+            fallback_id = accepted.value.json()["id"]
+            intake.process_batch(org, int(fallback_id))
+            with desktop.expect_response(pipeline) as missing:
+                pass
+            with desktop.expect_response(f"**/imports/{fallback_id}") as legacy:
+                pass
+            assert legacy.value.json()["status"] == "processed"
+            expect(desktop.get_by_role("status")).to_contain_text("疑重文件")
+            expect(desktop.locator("#candidate-list")).to_contain_text("Missing")
+            assert problems == [f"404 {missing.value.url}"]
+            problems.clear()
             desktop.route("**/imports/*", batch_response)
             for status, code, message in [
                 (404, "resource_not_found", "记录不存在或无权查看"),
                 (401, "unauthorized", "查询授权失效，请重新连接"),
             ]:
                 payload = {"error": {"code": code}}
+                desktop.route(pipeline, unavailable if status == 404 else batch_response, times=1)
                 upload_batch()
                 expect(desktop.locator("#workflow-error")).to_contain_text(message)
                 desktop.wait_for_timeout(1300)
                 assert len(stopped) == 1
-                assert problems == [f"{status} {stopped[0]}"]
+                expected_errors = [f"404 {stopped[0]}/pipeline-status"] if status == 404 else []
+                assert problems == expected_errors + [f"{status} {stopped[0]}"]
                 problems.clear()
                 stopped.clear()
 
@@ -346,7 +382,8 @@ def test_browser_job_publication_and_mobile_application(prepared_app, tmp_path):
             desktop.route(page_two, lambda route: pending.append(route), times=1)
             with desktop.expect_request(page_two):
                 panel.locator("summary").click()
-            with desktop.expect_response("**/imports/*"):
+            desktop.route(pipeline, batch_response)
+            with desktop.expect_response(pipeline):
                 upload_batch()
             desktop.get_by_role("button", name="切岗验收", exact=True).click()
             expect(desktop.get_by_role("heading", name="切岗验收")).to_be_visible()

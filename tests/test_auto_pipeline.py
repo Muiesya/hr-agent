@@ -99,6 +99,44 @@ def test_submit_and_reevaluate(setup_pipeline, public):
     assert not pipeline._thread.is_alive()
 
 
+def test_manual_pending_withdrawn(setup_pipeline, mail_app, monkeypatch):
+    _, pipeline, db, org, *_ = setup_pipeline
+    evaluation, actor, application = mail_app[1], mail_app[5], mail_app[8]
+    run = int(evaluation.create(actor, application, 1, None, "withdraw")["runId"])
+    db.execute("UPDATE recruitment.applications SET withdrawn_at=now() WHERE org_id=%s AND id=%s",
+               (org, application))
+    calls = []
+    monkeypatch.setattr(evaluation, "process", lambda tenant, key: calls.append(key))
+    for _ in range(2):
+        pipeline._manual_runs(org)
+    assert run not in calls
+
+
+def test_manual_error_isolated(setup_pipeline, mail_app, monkeypatch, caplog):
+    _, pipeline, _, org, *_ = setup_pipeline
+    evaluation, actor, application = mail_app[1], mail_app[5], mail_app[8]
+    first, second = [int(evaluation.create(actor, application, 1, None, key)["runId"])
+                     for key in ("broken", "healthy")]
+    routed = threading.Event()
+    calls = []
+
+    def process(tenant, run):
+        calls.append(run)
+        if run == first:
+            raise RuntimeError("isolated failure")
+
+    monkeypatch.setattr(evaluation, "process", process)
+    monkeypatch.setattr(pipeline.runner.routing, "route_run",
+                        lambda tenant, run: routed.set() if run == second else None)
+    monkeypatch.setattr(pipeline, "_advance", pipeline._manual_runs)
+    pipeline.enqueue(org)
+    pipeline.start()
+    assert routed.wait(5)
+    assert calls[:2] == [first, second]
+    assert "isolated failure" in caplog.text
+    assert pipeline._thread.is_alive()
+
+
 def test_disabled_then_bootstrap_digest_failure(setup_pipeline):
     app, pipeline, db, org, job, token, codec = setup_pipeline
     intake = pipeline.runner.intake

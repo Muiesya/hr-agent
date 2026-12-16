@@ -126,7 +126,7 @@ function beginPoll(kind, work) {
   const poll = { attempts: 0 };
   polls.set(kind, poll);
   const current = () => polls.get(kind) === poll && job === work;
-  return (path, terminal, finish) => {
+  return (path, terminal, finish, fallback) => {
     if (!current()) return;
     notice(kind + "已提交，正在等待处理。");
     poll.schedule = () => {
@@ -148,7 +148,10 @@ function beginPoll(kind, work) {
         result = await request(work.session, path, { signal });
       } catch (error) {
         if (!current()) return;
-        if (error.status === 401 || error.status === 404) {
+        if (error.status === 404 && fallback) {
+          path = fallback;
+          fallback = null;
+        } else if (error.status === 401 || error.status === 404) {
           stopPoll(kind);
           notice(kind + (error.status === 401 ? "查询授权失效，请重新连接。" : "记录不存在或无权查看。"), true);
           return;
@@ -157,7 +160,7 @@ function beginPoll(kind, work) {
         poll.controller = null;
       }
       if (!current()) return;
-      if (!result || !terminal.includes(result.status)) return poll.schedule();
+      if (!result || !terminal(result)) return poll.schedule();
       poll.schedule = null;
       try {
         await finish(result, current);
@@ -1145,10 +1148,23 @@ bindButton("recommend", async () => {
     " · " + (item.report.ranking?.score ?? "待验证") + " · " + (item.eligibleNow ? "当前可推进" : "历史推荐")));
   byId("recommendations").replaceChildren(report.items.length ? list : node("p", "没有符合条件的推荐。", "secondary"));
 });
+function importFinished(result) {
+  if (!result.batchStatus) return ["processed", "failed"].includes(result.status);
+  const { batchStatus, summary, items } = result;
+  if (summary.tasksQueued || summary.tasksRunning) return false;
+  if (batchStatus === "failed") return true;
+  return batchStatus === "processed" && items.every((file) => {
+    // Sparse resumes can still be screened. Unresolved identity conflicts cannot.
+    const screenable = file.status === "parsed" || file.errorCode === "insufficient_extractable_data";
+    return !screenable || ["succeeded", "failed", "paused", "cancelled"].includes(file.taskStatus);
+  });
+}
+
 onSubmit(byId("upload-form"), async (data) => {
   const work = job;
   const files = data.getAll("resumes").filter((item) => item.size > 0);
   if (!files.length) throw Error("请选择至少一份简历。");
+  stopPoll("简历");
   const manifest = await uploadFiles(jobPath(work), work.session.token, files);
   if (work !== job) return;
   const path = jobPath(work) + "/imports";
@@ -1156,15 +1172,19 @@ onSubmit(byId("upload-form"), async (data) => {
   if (work !== job) return;
   const watch = beginPoll("简历", work);
   byId("upload-form").reset();
-  watch(path + "/" + batch.id, ["processed", "failed"], async (result) => {
-    const entries = result.files || [];
+  const batchPath = path + "/" + batch.id;
+  watch(batchPath + "/pipeline-status", importFinished, async (result) => {
+    const entries = result.items || result.files || [];
     const duplicates = entries.filter((file) => ["possible_duplicate", "identity_conflict"].includes(file.errorCode)).length;
     const failures = entries.filter((file) => file.status === "failed").length;
-    notice("简历处理完成，疑重文件 " + duplicates + " 份，失败 " + failures + " 份。",
-      result.status === "failed", duplicates || failures ? "warning" : "success");
+    const failed = entries.filter((file) => file.taskStatus === "failed").length;
+    const paused = entries.filter((file) => file.taskStatus === "paused").length;
+    const screening = failed || paused ? "筛选失败 " + failed + " 份，暂停 " + paused + " 份。" : "";
+    notice("简历处理完成，疑重文件 " + duplicates + " 份，失败 " + failures + " 份。" + screening,
+      (result.batchStatus || result.status) === "failed", duplicates || failures || screening ? "warning" : "success");
     if (work === job && byId("merge-panel").open) refreshMergeOptions();
     await loadCandidates(work);
-  });
+  }, batchPath);
 });
 let mergeLoad = 0;
 const mergeSource = byId("merge-source");
@@ -1249,7 +1269,7 @@ bindButton("evaluate", async () => {
   });
   if (state !== candidate) return;
   const watch = beginPoll("评估", state.work);
-  watch(path + "/" + accepted.runId, ["complete", "failed"], async (result, current) => {
+  watch(path + "/" + accepted.runId, (run) => ["complete", "failed"].includes(run.status), async (result, current) => {
     await refreshCandidate(candidate, accepted.runId);
     if (!current()) return;
     if (result.status === "failed") notice("评估失败，请查看评估详情。", true);

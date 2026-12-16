@@ -15,7 +15,7 @@ class EvaluationRequest(Input):
     expected_version: int = Field(alias="expectedVersion", ge=1, strict=True)
 
 
-def install_evaluation_routes(app, service, hr_actor):
+def install_evaluation_routes(app, service, hr_actor, auto_pipeline=None):
     application = "/api/v1/organizations/{org_id}/applications/{application_id}"
     evaluations = application + "/evaluations"
     evidence = application + "/evidence/{evidence_id}"
@@ -24,6 +24,8 @@ def install_evaluation_routes(app, service, hr_actor):
     def create(org_id: RESOURCE_ID, application_id: RESOURCE_ID, body: EvaluationRequest,
                key: IDEMPOTENCY_KEY, response: Response, identity=Depends(hr_actor)):
         queued = service.create(identity, int(application_id), body.job_version, body.expected_version, key)
+        if auto_pipeline is not None:
+            auto_pipeline.enqueue(identity.org_id)
         status_url = f"/api/v1/organizations/{org_id}/applications/{application_id}/evaluations/{queued['runId']}"
         response.headers["Location"] = status_url
         return {**queued, "statusUrl": status_url}

@@ -14,6 +14,7 @@ from .ingest import IntakeService
 from .jobs import JobService
 from .mail_gateway import build_mail_gateway
 from .model_gateway import EvaluationGateway
+from .pipeline import AutoPipeline
 from .routing import RoutingService
 from .screening import ScreeningRunner
 
@@ -32,8 +33,19 @@ def application():
     jobs = JobService(intake, tokens, os.getenv("HR_AGENT_PRIVACY_VERSION", "pilot-v1"),
                       os.getenv("HR_AGENT_PRIVACY_NOTICE"))
     admin = AdminService(os.environ.get("HR_AGENT_ADMIN_RUNTIME_DSN") or intake.dsn)
-    return create_app(intake, tokens, build_evaluation(intake), RoutingService(intake), HRReviewService(intake),
-                      build_mail(intake), jobs, erasure=ErasureService(intake), admin=admin)
+    evaluation, routing = build_evaluation(intake), RoutingService(intake)
+    pipeline = None
+    if os.getenv("HR_AGENT_AUTO_PIPELINE", "0") == "1" and evaluation and routing:
+        raw = os.getenv("HR_AGENT_AUTO_PIPELINE_ORGS", "").strip()
+        orgs = [part.strip() for part in raw.split(",")] if raw else []
+        if any(not org.isascii() or not org.isdecimal() or not 0 < int(org) < 2**63 for org in orgs):
+            raise ValueError("HR_AGENT_AUTO_PIPELINE_ORGS requires comma-separated positive IDs")
+        poll = os.getenv("HR_AGENT_AUTO_PIPELINE_POLL_SECONDS", "5").strip()
+        if not poll.isascii() or not poll.isdecimal():
+            raise ValueError("HR_AGENT_AUTO_PIPELINE_POLL_SECONDS must be 1..60")
+        pipeline = AutoPipeline(intake, evaluation, routing, poll_seconds=int(poll), bootstrap_orgs=map(int, orgs))
+    return create_app(intake, tokens, evaluation, routing, HRReviewService(intake),
+                      build_mail(intake), jobs, erasure=ErasureService(intake), admin=admin, auto_pipeline=pipeline)
 
 
 def build_mail(intake):

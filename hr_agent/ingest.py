@@ -6,6 +6,7 @@ import json
 import os
 import re
 import uuid
+from collections import Counter
 from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
@@ -231,6 +232,40 @@ class IntakeService:
                  "applicationId": str(file["application_id"]) if file["application_id"] else None,
                  "candidateId": str(file["candidate_id"]) if file["candidate_id"] else None} for file in files
             ]}
+
+    def pipeline_status(self, actor, job_id, batch_id):
+        with self.transaction(actor.org_id) as conn:
+            self.authorize(conn, actor, job_id=job_id)
+            rows = conn.execute(
+                """SELECT b.status AS batch_status,f.id::text AS "fileId",f.status,f.error_code AS "errorCode",
+                          a.id::text AS "applicationId",t.id::text AS "taskId",t.status AS "taskStatus",
+                          t.error_code AS "taskErrorCode",r.route AS "activeRoute",r.run_id::text AS "currentRunId"
+                   FROM recruitment.intake_batches b
+                   JOIN recruitment.intake_files f ON (f.org_id,f.batch_id,f.job_id)=(b.org_id,b.id,b.job_id)
+                   LEFT JOIN recruitment.applications a ON (a.org_id,a.id,a.job_id)=(f.org_id,f.application_id,f.job_id)
+                   LEFT JOIN LATERAL (
+                     SELECT id,status,error_code FROM recruitment.agent_tasks
+                     WHERE org_id=a.org_id AND application_id=a.id AND kind='screen' ORDER BY id DESC LIMIT 1
+                   ) t ON true
+                   LEFT JOIN recruitment.routing_decisions r ON (r.org_id,r.id)=(a.org_id,a.active_routing_id)
+                   WHERE (b.org_id,b.job_id,b.id)=(%s,%s,%s) ORDER BY f.id""",
+                (actor.org_id, job_id, batch_id),
+            ).fetchall()
+        if not rows:
+            raise IntakeError(404, "resource_not_found")
+        status = rows[0]["batch_status"]
+        files, tasks = Counter(), {}
+        for row in rows:
+            del row["batch_status"]
+            files[row["status"]] += 1
+            if row["taskId"]:
+                tasks[row["taskId"]] = row["taskStatus"]
+        counts = Counter(tasks.values())
+        summary = {"totalFiles": len(rows), "parsed": files["parsed"], "needsReview": files["needs_review"],
+                   "failed": files["failed"]}
+        for key in ("queued", "running", "succeeded", "failed", "paused"):
+            summary["tasks" + key.title()] = counts[key]
+        return {"batchId": str(batch_id), "batchStatus": status, "summary": summary, "items": rows}
 
     def candidate_card(self, actor, job_id, candidate_id):
         with self.transaction(actor.org_id) as conn:

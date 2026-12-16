@@ -164,3 +164,12 @@ Worker 命令信封包含 `taskId, stepId, generation, operation, idempotencyKey
 | ReconcileEmail | actionId, providerMessageId? | outcome（sent/definite_failure/unknown），checkedAt | 15 秒，可安全重试查询，超过预算移交 HR |
 
 工具结果错误使用 `code, requestId, retryable, safeMessage`。回执以服务端保存的动作标识关联，工具不接受来自模型的收件人、租户 ID、发送权限或认证凭据。预算、阈值和供应商能力按运行记录保存版本。
+
+## 批次流水线状态
+
+`GET /api/v1/organizations/{org_id}/jobs/{job_id}/imports/{batch_id}/pipeline-status` 在自动筛选开关关闭时也可用。仅限该组织有岗位授权的 HR。跨组织、无岗位权限、批次不存在或不属于该岗位均返回 `404 resource_not_found`。只读，不写审计。
+
+成功响应包含字符串 `batchId`、批次原始状态 `batchStatus`、计数对象 `summary` 和按文件 ID 升序排列的 `items`。批次 `processed` 只表示解析结束。
+
+- `summary` 按文件统计 `totalFiles`、`parsed`、`needsReview`、`failed`，按去重后的最新筛选任务统计 `tasksQueued`、`tasksRunning`、`tasksSucceeded`、`tasksFailed`、`tasksPaused`。
+- 每项包含 `fileId`、`status`、`errorCode`、`applicationId`、该申请最新筛选任务的 `taskId`、`taskStatus`、`taskErrorCode`，以及当前有效分流的 `activeRoute` 和 `currentRunId`。ID 使用字符串，缺失值为 null。取消任务在明细中显示 `cancelled`。手动重评分流后更新当前分流和评估 ID，不新增筛选任务计数。

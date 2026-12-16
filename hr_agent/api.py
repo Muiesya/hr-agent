@@ -1,5 +1,6 @@
 """FastAPI entry points for the intake slice."""
 
+from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 from uuid import uuid4
 
@@ -65,8 +66,17 @@ def request_error(code, http_status):
     )
 
 
-def create_app(service, tokens, evaluation=None, routing=None, hr_review=None, communications=None, jobs=None, *, erasure=None, admin=None):
-    app = FastAPI(title="HR Agent Intake")
+def create_app(service, tokens, evaluation=None, routing=None, hr_review=None, communications=None, jobs=None, *, erasure=None, admin=None,
+               auto_pipeline=None):
+    @asynccontextmanager
+    async def lifespan(app):
+        auto_pipeline.start()
+        try:
+            yield
+        finally:
+            auto_pipeline.stop()
+
+    app = FastAPI(title="HR Agent Intake", lifespan=lifespan if auto_pipeline is not None else None)
     hr_scope = "/api/v1/organizations/{org_id}/jobs/{job_id}"
     public_scope = "/api/v1/public/jobs/{public_job_key}"
 
@@ -130,6 +140,8 @@ def create_app(service, tokens, evaluation=None, routing=None, hr_review=None, c
     def submit_hr(org_id: RESOURCE_ID, job_id: RESOURCE_ID, body: ImportManifest,
                   key: IDEMPOTENCY_KEY, response: Response, identity=Depends(hr_actor)):
         batch_id = service.submit(identity, key, body.model_dump(by_alias=True), job_id=int(job_id))
+        if auto_pipeline is not None:
+            auto_pipeline.enqueue(identity.org_id, batch_id)
         status_url = f"/api/v1/organizations/{org_id}/jobs/{job_id}/imports/{batch_id}"
         response.headers["Location"] = status_url
         return {"id": str(batch_id), "status": "processing", "statusUrl": status_url}
@@ -137,6 +149,10 @@ def create_app(service, tokens, evaluation=None, routing=None, hr_review=None, c
     @app.get(hr_scope + "/imports/{batch_id}")
     def status_hr(job_id: RESOURCE_ID, batch_id: RESOURCE_ID, identity=Depends(hr_actor)):
         return service.status(identity, int(batch_id), int(job_id))
+
+    @app.get(hr_scope + "/imports/{batch_id}/pipeline-status")
+    def pipeline_status(job_id: RESOURCE_ID, batch_id: RESOURCE_ID, identity=Depends(hr_actor)):
+        return service.pipeline_status(identity, int(job_id), int(batch_id))
 
     @app.get(hr_scope + "/candidates/{candidate_id}")
     def candidate_card(job_id: RESOURCE_ID, candidate_id: RESOURCE_ID, identity=Depends(hr_actor)):
@@ -148,6 +164,8 @@ def create_app(service, tokens, evaluation=None, routing=None, hr_review=None, c
         if jobs is not None and body.privacy_notice_version != jobs.privacy_version:
             raise IntakeError(409, "stale_privacy_notice")
         batch_id = service.submit(identity, key, body.model_dump(by_alias=True), public_key=public_job_key)
+        if auto_pipeline is not None:
+            auto_pipeline.enqueue(identity.org_id, batch_id)
         status_url = f"/api/v1/public/submissions/{batch_id}"
         response.headers["Location"] = status_url
         status_token = tokens.issue(
@@ -179,7 +197,7 @@ def create_app(service, tokens, evaluation=None, routing=None, hr_review=None, c
     if evaluation is not None:
         from .evaluation_api import install_evaluation_routes
 
-        install_evaluation_routes(app, evaluation, hr_actor)
+        install_evaluation_routes(app, evaluation, hr_actor, auto_pipeline)
     if routing is not None:
         from .routing_api import install_routing_routes
 

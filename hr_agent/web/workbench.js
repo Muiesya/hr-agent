@@ -277,6 +277,7 @@ async function selectJob(connection, id) {
     byId("audit-panel").open = false;
   }
   byId("merge-panel").open = false;
+  refreshMergeOptions();
   byId("merge-form").reset();
   byId("job-title").textContent = work.details?.title || "岗位 " + work.id;
   byId("job-status").replaceChildren(pill(statuses[work.status] || "状态待确认",
@@ -365,6 +366,7 @@ async function selectCandidate(work, id, preferredRun = null) {
   panel.setAttribute("aria-busy", "true");
   if (!previous) {
     candidate = null;
+    byId("threads").replaceChildren();
     panel.hidden = true;
     closeEvidence(false);
     byId("candidate-actions").open = false;
@@ -758,7 +760,7 @@ function draftForm(state, path, previous) {
   recipient.name = "recipient";
   recipient.maxLength = 254;
   recipient.required = true;
-  recipient.value = previous?.recipient || "";
+  recipient.value = previous?.recipient ?? state.item.contactEmail ?? "";
   body.id = "draft-body-" + uid;
   body.name = "body";
   body.required = true;
@@ -1164,26 +1166,52 @@ onSubmit(byId("upload-form"), async (data) => {
   });
 });
 let mergeLoad = 0;
+const mergeSource = byId("merge-source");
+const mergeTarget = byId("merge-target");
+const mergeMessage = byId("merge-message");
+const mergeRetry = byId("merge-retry");
 byId("merge-panel").addEventListener("toggle", refreshMergeOptions);
-function refreshMergeOptions() {
+mergeRetry.addEventListener("click", refreshMergeOptions);
+async function refreshMergeOptions() {
   const stamp = ++mergeLoad;
   const work = job;
+  mergeSource.replaceChildren(option("请选择疑重档案", ""));
+  mergeTarget.replaceChildren(option("请选择主档案", ""));
+  mergeSource.onchange = null;
+  mergeRetry.hidden = byId("merge-form").hidden = true;
+  mergeMessage.textContent = "";
   if (!work || !byId("merge-panel").open) return;
-  const selects = [byId("merge-source"), byId("merge-target")];
-  for (const select of selects) select.replaceChildren(option("请选择候选人", ""));
-  runAction(async () => {
+  mergeMessage.textContent = "正在加载疑重档案…";
+  const duplicates = new Map();
+  try {
     let cursor;
     do {
-      const query = "?" + new URLSearchParams(cursor ? { limit: 100, cursor } : { limit: 100 });
-      const result = await request(work.session, jobPath(work) + "/applications" + query);
+      const query = new URLSearchParams({ limit: 100 });
+      if (cursor) query.set("cursor", cursor);
+      const result = await request(work.session, jobPath(work) + "/duplicate-candidates?" + query);
       if (work !== job || stamp !== mergeLoad) return;
-      for (const item of result.items) {
-        const label = (item.displayName || "候选人") + " · 申请编号 " + item.id;
-        for (const select of selects) select.append(option(label, item.candidateId));
-      }
+      for (const item of result.items) duplicates.set(item.sourceCandidateId, item);
       cursor = result.nextCursor;
     } while (cursor);
-  });
+    for (const [id, item] of duplicates) {
+      mergeSource.append(option((item.sourceName || "候选人") + " · 编号 " + id, id));
+    }
+    mergeSource.onchange = () => {
+      const source = duplicates.get(mergeSource.value);
+      const targets = source?.suggestedTargets ?? [];
+      mergeTarget.replaceChildren(option("请选择主档案", ""));
+      for (const item of targets) {
+        mergeTarget.append(option((item.displayName || "候选人") + " · 编号 " + item.candidateId, item.candidateId));
+      }
+      mergeMessage.textContent = source && !targets.length ? "暂无建议主档案，请先核实候选人信息。" : "";
+    };
+    byId("merge-form").hidden = !duplicates.size;
+    mergeMessage.textContent = duplicates.size ? "" : "本岗位暂无待归并的疑重档案。";
+  } catch {
+    if (work !== job || stamp !== mergeLoad) return;
+    mergeMessage.textContent = "疑重档案加载失败，请重试。";
+    mergeRetry.hidden = false;
+  }
 }
 onSubmit(byId("merge-form"), async (data) => {
   const work = job;
@@ -1310,17 +1338,15 @@ decisionForm.addEventListener("submit", async (event) => {
   const { runId } = state.evaluation;
   const { session } = state.work;
   const path = applicationPath(state);
-  let review = state.latestReview;
+  const review = state.latestReview;
   if (review?.decision === "reject") return;
-  let expectedVersion = state.item.version;
+  const payload = { runId, expectedVersion: state.item.version, decision, reason };
+  if (review?.decision === "revise") payload.reviewId = review.id;
+  else payload.confirmReviewReason = reason;
   decisionForm.inert = reviewForm.inert = true;
   try {
-    if (!review) {
-      review = await post(session, path + "/reviews", { runId, decision: "confirm", reason });
-      expectedVersion += 1;
-    }
     try {
-      await post(session, path + "/decisions", { runId, reviewId: review.id, expectedVersion, decision, reason });
+      await post(session, path + "/decisions", payload);
       if (state === candidate) decisionForm.reset();
     } finally {
       await refreshCandidate(state);

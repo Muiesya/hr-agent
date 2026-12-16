@@ -238,17 +238,45 @@ def test_browser_job_publication_and_mobile_application(prepared_app, tmp_path):
             intake.process_batch(org, int(batch_id))
             expect(desktop.locator("#candidate-list")).to_contain_text("Browser Sam")
             expect(desktop.get_by_role("status")).to_contain_text("疑重文件 0 份")
+            desktop.route("**/communication-accounts", lambda route: route.fulfill(
+                json={"items": [{"id": "1", "name": "测试发件账号"}]}))
+            recipient = desktop.get_by_label("收件邮箱")
+            for name, email in [("Casey", "browser-casey@example.invalid"), ("Sam", ""), ("Casey", "browser-casey@example.invalid")]:
+                desktop.get_by_role("button", name=re.compile("Browser " + name)).click()
+                expect(desktop.locator("#candidate-name")).to_have_text("Browser " + name)
+                expect(recipient).to_have_value(email)
+                expect(recipient).to_be_editable()
+                recipient.fill("edited@example.invalid")
             panel = desktop.locator("#merge-panel")
             panel.locator("summary").click()
             expect(panel.locator('input[inputmode="numeric"]')).to_have_count(0)
             source = panel.locator("select#merge-source")
             target = panel.locator("select#merge-target")
-            expect(source.locator("option")).to_have_count(3)
+            expect(panel).to_contain_text("本岗位暂无待归并的疑重档案")
+            panel.locator("summary").click()
+            path = "**/duplicate-candidates?limit=100"
+            desktop.route(path, lambda route: route.fulfill(status=503, json={}), times=1)
+            with desktop.expect_response(path) as failed:
+                panel.locator("summary").click()
+            expect(panel).to_contain_text("疑重档案加载失败")
+            assert problems == [f"503 {failed.value.url}"]
+            problems.clear()
+            with intake.transaction(org) as conn:
+                conn.execute("UPDATE recruitment.intake_files SET error_code='possible_duplicate' "
+                             "WHERE (org_id,batch_id)=(%s,%s)", (org, int(batch_id)))
+            with desktop.expect_response(path) as loaded:
+                panel.get_by_role("button", name="重新加载疑重档案").click()
+            duplicate, = loaded.value.json()["items"]
+            suggestion, = duplicate["suggestedTargets"]
+            expect(source.locator("option")).to_have_count(2)
+            expect(target.locator("option")).to_have_count(1)
             for select, name in [(source, "Browser Sam"), (target, "Browser Casey")]:
                 label = select.locator("option", has_text=name).inner_text()
-                assert re.fullmatch(name + r" · 申请编号 \d+", label)
+                assert re.fullmatch(name + r" · 编号 \d+", label)
                 select.select_option(label=label)
-            expected = (source.input_value(), target.input_value())
+            expected = (duplicate["sourceCandidateId"], suggestion["candidateId"])
+            expect(target.locator("option")).to_have_count(2)
+            assert (source.input_value(), target.input_value()) == expected
             panel.get_by_label("合并复核理由").fill("电话确认两份档案来自同一人")
             with desktop.expect_response(lambda reply: reply.url.endswith("/candidate-merge-reviews")) as merged:
                 panel.get_by_role("button", name="提交合并复核").click()
@@ -315,7 +343,7 @@ def test_browser_job_publication_and_mobile_application(prepared_app, tmp_path):
 
 
 @pytest.mark.skipif(os.environ.get("HR_AGENT_RUN_BROWSER") != "1", reason="set HR_AGENT_RUN_BROWSER=1")
-@pytest.mark.parametrize("scenario", ["confirm", "revise", "reject", "retry_review_id"])
+@pytest.mark.parametrize("scenario", ["confirm", "revise", "reject", "retry_stale", "hold", "close", "advance"])
 def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, scenario):
     revise = scenario == "revise"
     from playwright.sync_api import expect, sync_playwright
@@ -467,7 +495,7 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, scena
             assert selected
             writes = []
             desktop.on("request", lambda req: writes.append(req) if req.method == "POST" else None)
-            desktop.get_by_label("收件邮箱").fill("browser-casey@example.invalid")
+            expect(desktop.get_by_label("收件邮箱")).to_have_value("browser-casey@example.invalid")
             desktop.get_by_label("首次联系正文").fill("您好，想确认您的入职安排。")
             desktop.get_by_role("button", name="保存首次联系草稿").click()
             expect(desktop.get_by_role("button", name="批准此版本")).to_be_visible()
@@ -547,37 +575,56 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, scena
                 assert decisions == []
                 assert not problems, problems
                 return
-            if scenario == "retry_review_id":
+            if scenario == "retry_stale":
                 desktop.route("**" + endpoint + "/decisions", lambda route: route.fulfill(
                     status=409, json={"error": {"code": "stale_version"}}), times=1)
                 desktop.locator("#decision-reason").fill("安排技术面试")
-                with desktop.expect_response(lambda res: res.url.endswith(endpoint + "/reviews")) as created, \
+                with desktop.expect_response(lambda res: res.url.endswith(endpoint + "/decisions")) as failed, \
                         desktop.expect_response(lambda res: res.url.endswith(endpoint)) as refreshed:
                     desktop.get_by_role("button", name="推进到面试").click()
                 expect(desktop.locator("#workflow-error")).to_have_text("记录已更新。请刷新后重试。")
                 expect(desktop.locator("#decision-reason")).to_have_value("安排技术面试")
                 item = refreshed.value.json()
-                review_id = created.value.json()["id"]
-                assert [review["id"] for review in item["reviews"]] == [review_id]
+                assert not item["reviews"] and not reviews and len(decisions) == 1
                 assert item["version"] == decisions[0]["expectedVersion"]
-                assert problems == [f"409 {created.value.url.removesuffix('/reviews')}/decisions"]
+                assert problems == [f"409 {failed.value.url}"]
                 problems.clear()
             if revise:
                 desktop.locator("summary", has_text="改分与复核").click()
                 desktop.locator("#review-outcome").select_option("revise")
                 desktop.locator("#review-score").fill("85")
                 desktop.get_by_role("form", name="改分与复核").get_by_label("理由", exact=True).fill("证据支持评分")
-                desktop.get_by_role("button", name="保存复核").click()
+                with desktop.expect_response("**/reviews") as created:
+                    desktop.get_by_role("button", name="保存复核").click()
                 expect(desktop.get_by_role("status")).to_have_text("复核已记录。")
                 assert reviews[0]["scoreRevisions"][0]["evidenceId"]
                 desktop.locator("#decision-reason").fill("进入人工面试")
-            desktop.get_by_role("button", name="推进到面试").click()
+            action = {"hold": "暂缓考虑", "close": "不合适"}.get(scenario, "推进到面试")
+            decision = scenario if scenario in ("hold", "close") else "advance"
+            if scenario in ("hold", "close", "advance"):
+                desktop.locator("#decision-reason").fill("人工决定：" + action)
+            reason = desktop.locator("#decision-reason").input_value() or "HR 评审后推进面试"
+            with desktop.expect_response("**/decisions") as saved:
+                desktop.get_by_role("button", name=action, exact=True).click()
             expect(desktop.get_by_role("status")).to_have_text("决定已记录。")
-            assert [r["decision"] for r in reviews] == ["revise" if revise else "confirm"]
-            if scenario == "retry_review_id":
-                assert [d["reviewId"] for d in decisions] == [review_id, review_id]
+            assert [r["decision"] for r in reviews] == (["revise"] if revise else [])
+            assert len(decisions) == (2 if scenario == "retry_stale" else 1)
+            for payload in decisions:
+                assert payload["decision"] == decision and payload["reason"] == reason
+                assert payload["runId"] == str(run_id) and isinstance(payload["expectedVersion"], int)
+                if revise:
+                    assert payload["reviewId"] == created.value.json()["id"]
+                else:
+                    assert "reviewId" not in payload and payload["confirmReviewReason"] == reason
+            assert saved.value.json()["reviewId"]
+            if scenario == "retry_stale":
                 assert decisions[1]["expectedVersion"] == item["version"]
                 expect(desktop.locator("#decision-reason")).to_have_value("")
+            if scenario == "hold":
+                desktop.get_by_text("操作审计记录", exact=True).click()
+                expect(desktop.locator("#audit-panel").get_by_text(reason, exact=True)).to_have_count(2)
+                assert not problems, problems
+                return
             states.get_by_role("button", name="已决策", exact=True).click()
             expect(desktop.get_by_role("button", name=re.compile("Browser Casey.*已决策"))).to_be_visible()
 
@@ -606,7 +653,10 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, scena
             if revise:
                 expect(mobile_hr.get_by_text("进入人工面试", exact=True)).to_be_visible()
             else:
-                audit_reason = "安排技术面试" if scenario == "retry_review_id" else "HR 评审后推进面试"
+                audit_reason = reason
+                for label in ("改分与复核", "面试决定"):
+                    expect(mobile_hr.locator("#audit-panel tr").filter(has_text=label).filter(
+                        has_text=audit_reason)).to_have_count(1)
                 reasons = mobile_hr.get_by_text(audit_reason, exact=True)
                 expect(reasons).to_have_count(2)
                 expect(reasons.first).to_be_visible()

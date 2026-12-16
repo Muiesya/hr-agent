@@ -25,6 +25,7 @@
 | intake.submit | POST /jobs/{jobId}/imports | uploadSessionId, files，见 UploadedFile | 202 IntakeReceipt | 岗位 HR |
 | intake.get | GET /jobs/{jobId}/imports/{importId} | 无 | 200 IntakeReceipt，含逐文件状态 | 岗位 HR |
 | candidates.get | GET /jobs/{jobId}/candidates/{candidateId} | 无 | 200 CandidateCard，仅显示授权岗位资料 | 岗位 HR |
+| candidates.duplicates | GET /jobs/{jobId}/duplicate-candidates | cursor?, limit? | 200 疑重申请分页 | 岗位 HR |
 | candidates.reviewMerge | POST /jobs/{jobId}/candidate-merge-reviews | sourceCandidateId, targetCandidateId, decision, reason | 201 MergeReview | 对两边资料有复核权限的 HR |
 | applications.list | GET /jobs/{jobId}/applications | route?, status?, cursor?, limit? | 200 Application[] 分页 | 岗位 HR |
 | applications.get | GET /jobs/{jobId}/applications/{applicationId} | 无 | 200 Application | 岗位 HR |
@@ -71,6 +72,26 @@
 清理作用于组织内该候选人及其归并档案的关联资料。开始清理后停止新评估及未派发的外联，证据详情和下载返回 `410 evidence_unavailable`。已经交付供应商的请求无法由清理器撤回，回执记录这类动作数量。历史分数、审批和审计事件主体保留，涉及申请的审计文本、模型说明与证据摘录会脱敏。同批表单关联其他候选人时保留共享表单数据，并在回执中单列计数。旧版未登记且已失去关联的模型文件，以及供应商侧副本，需要按企业保留政策单独处理。
 
 已授权管理员可用 `GET /organizations/{orgId}/admin/privacy/retention-candidates` 读取分页清单。每项返回 `candidateId`、`eligibleAt` 和 `source`（`no_application` 或 `terminal_application`）；终态包括最新决定为 `close` 的未通过申请或已撤回申请。必须由管理员明确提交清理请求，再由独立操作员执行。
+
+### 疑重清单与申请联系邮箱
+
+以下两个 GET 接口均要求有效 HR 成员关系和当前岗位授权。凭证缺失或无效返回 `401 authentication_required`，跨组织、无岗位权限或资源不存在返回 `404 resource_not_found`，参数格式无效返回 `400 invalid_request`。
+
+`GET /api/v1/organizations/{orgId}/jobs/{jobId}/duplicate-candidates` 按申请 ID 升序读取。可选 `limit` 默认 25，范围 1–100。下一页将 `nextCursor` 作为 `cursor` 传入，仅返回该 ID 之后的申请，末页游标为 null。
+
+```json
+{"items":[{"applicationId":"42","sourceCandidateId":"17","sourceName":"李明","reasonCode":"possible_duplicate","suggestedTargets":[{"candidateId":"12","displayName":"李明"}]}],"nextCursor":"42"}
+```
+
+同一申请只出现一次，多个文件同时命中时优先显示 `identity_conflict`，其次为 `possible_duplicate`。本岗位已有归并或拒绝复核事件的双方不再列为来源。来源和目标均限本岗位未归并且候选人和申请均未开始擦除的记录。建议目标排除本人，同名优先，再按候选人 ID 升序取最多 10 人，可为空数组。查询不写审计。
+
+`GET /api/v1/organizations/{orgId}/jobs/{jobId}/applications/{applicationId}` 无查询参数。原详情字段保持不变，响应示例节选如下。
+
+```json
+{"id":"42","jobId":"8","candidateId":"17","displayName":"李明","contactEmail":"li@example.org"}
+```
+
+可选字段 `contactEmail` 仅取同组织、同岗位、同申请文件关联的 `form` 批次中唯一的 `contact.email`。邮箱缺失、格式无效、存在不同值、候选人或申请已开始擦除时返回 null。不会从简历、其他岗位或归并关系补全邮箱。
 
 ## 投递及入站
 

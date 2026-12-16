@@ -3,6 +3,7 @@
 from psycopg.types.json import Jsonb
 
 from .ingest import IntakeError, fingerprint
+from .resume import EMAIL
 
 
 def rank_scores(scores, weights):
@@ -357,6 +358,12 @@ class HRReviewService:
             self.intake.authorize(conn, actor, job_id=job_id)
             row = conn.execute(
                 """SELECT a.*,c.display_name,r.route,r.run_id,d.decision,
+                   CASE WHEN c.erasure_started_at IS NULL AND a.erasure_started_at IS NULL THEN (
+                     SELECT CASE WHEN count(DISTINCT b.contact->>'email')=1 THEN min(b.contact->>'email') END
+                     FROM recruitment.intake_files f
+                     JOIN recruitment.intake_batches b ON (b.org_id,b.job_id,b.id)=(f.org_id,f.job_id,f.batch_id)
+                     WHERE (f.org_id,f.job_id,f.application_id)=(a.org_id,a.job_id,a.id) AND b.channel='form'
+                   ) END AS contact_email,
                    CASE WHEN a.withdrawn_at IS NOT NULL THEN 'withdrawn'
                         WHEN d.decision IN ('advance','close') THEN 'decided' ELSE 'active' END AS current_status
                    FROM recruitment.applications a
@@ -372,7 +379,10 @@ class HRReviewService:
                 """SELECT * FROM recruitment.evaluation_reviews WHERE org_id=%s AND application_id=%s
                    ORDER BY id DESC LIMIT 25""", (actor.org_id, application_id),
             ).fetchall()
-            return {**self.application_view(row), "reviews": [self.review_details(conn, item) for item in reviews]}
+            email = row["contact_email"]
+            return {**self.application_view(row),
+                    "contactEmail": email if email and len(email) <= 254 and EMAIL.fullmatch(email) else None,
+                    "reviews": [self.review_details(conn, item) for item in reviews]}
 
     def withdraw(self, actor, job_id, application_id, key, payload):
         org_id = actor.org_id

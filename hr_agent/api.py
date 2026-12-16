@@ -3,7 +3,7 @@
 from typing import Annotated, Literal
 from uuid import uuid4
 
-from fastapi import Depends, FastAPI, Header, Request, Response
+from fastapi import Depends, FastAPI, Header, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -161,6 +161,11 @@ def create_app(service, tokens, evaluation=None, routing=None, hr_review=None, c
         if identity.kind != "receipt":
             raise IntakeError(404, "resource_not_found")
         return service.status(identity, int(receipt_id))
+
+    @app.get(hr_scope + "/duplicate-candidates")
+    def duplicate_candidates(job_id: RESOURCE_ID, cursor: RESOURCE_ID | None = None,
+                             limit: Annotated[int, Query(ge=1, le=100)] = 25, identity=Depends(hr_actor)):
+        return service.duplicate_candidates(identity, int(job_id), int(cursor or 0), limit)
 
     @app.post(hr_scope + "/candidate-merge-reviews", status_code=201)
     def review_merge(org_id: RESOURCE_ID, job_id: RESOURCE_ID, body: MergeReview, key: IDEMPOTENCY_KEY,

@@ -414,6 +414,42 @@ class IntakeService:
             ).fetchall()
             return [row["id"] for row in rows]
 
+    def duplicate_candidates(self, actor, job_id, cursor, limit):
+        with self.transaction(actor.org_id) as conn:
+            self.authorize(conn, actor, job_id=job_id)
+            rows = conn.execute(
+                """WITH page AS (
+                     SELECT a.org_id,a.job_id,a.id,a.candidate_id,c.display_name,min(f.error_code) AS reason
+                     FROM recruitment.applications a
+                     JOIN recruitment.candidates c ON (c.org_id,c.id)=(a.org_id,a.candidate_id)
+                     JOIN recruitment.intake_files f ON (f.org_id,f.job_id,f.application_id)=(a.org_id,a.job_id,a.id)
+                     WHERE (a.org_id,a.job_id)=(%s,%s) AND a.id>%s
+                       AND f.error_code IN ('possible_duplicate','identity_conflict')
+                       AND c.canonical_candidate_id IS NULL AND c.erasure_started_at IS NULL
+                       AND a.erasure_started_at IS NULL AND NOT EXISTS (
+                         SELECT 1 FROM recruitment.candidate_merge_events m
+                         WHERE (m.org_id,m.job_id)=(a.org_id,a.job_id)
+                           AND a.candidate_id IN (m.source_candidate_id,m.target_candidate_id))
+                     GROUP BY a.org_id,a.job_id,a.id,a.candidate_id,c.display_name
+                     ORDER BY a.id LIMIT %s
+                   )
+                   SELECT p.*,ARRAY(
+                     SELECT jsonb_build_object('candidateId',t.id::text,'displayName',t.display_name)
+                     FROM recruitment.applications b
+                     JOIN recruitment.candidates t ON (t.org_id,t.id)=(b.org_id,b.candidate_id)
+                     WHERE (b.org_id,b.job_id)=(p.org_id,p.job_id) AND t.id<>p.candidate_id
+                       AND t.canonical_candidate_id IS NULL AND t.erasure_started_at IS NULL
+                       AND b.erasure_started_at IS NULL
+                     ORDER BY (lower(t.display_name)=lower(p.display_name)) DESC NULLS LAST,t.id LIMIT 10
+                   ) AS targets FROM page p ORDER BY p.id""",
+                (actor.org_id, job_id, cursor, limit + 1),
+            ).fetchall()
+            return {"items": [
+                {"applicationId": str(row["id"]), "sourceCandidateId": str(row["candidate_id"]),
+                 "sourceName": row["display_name"], "reasonCode": row["reason"], "suggestedTargets": row["targets"]}
+                for row in rows[:limit]
+            ], "nextCursor": str(rows[limit - 1]["id"]) if len(rows) > limit else None}
+
     def review_merge(self, actor, job_id, key, payload):
         source_id, target_id = int(payload["sourceCandidateId"]), int(payload["targetCandidateId"])
         if source_id == target_id:

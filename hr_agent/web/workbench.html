@@ -96,10 +96,10 @@
               </div>
               <button type="submit" class="outline">上传</button>
             </form>
-            <div class="filter-bar" role="group" aria-label="队列筛选">
+            <div class="filter-bar" role="group" aria-label="候选人筛选">
               <div class="filter-group-row">
-                <p>分流</p>
-                <div id="route-filter" class="filter-options" role="group" aria-label="分流筛选"></div>
+                <p>队列</p>
+                <div id="route-filter" class="filter-options" role="group" aria-label="队列筛选"></div>
               </div>
               <div class="filter-group-row">
                 <p>状态</p>
@@ -117,12 +117,12 @@
               <form id="merge-form" class="panel-form">
                 <div class="field-grid">
                   <div class="field-group">
-                    <label for="merge-source">源候选人 ID</label>
-                    <input id="merge-source" name="sourceId" inputmode="numeric" pattern="[1-9][0-9]{0,17}" required>
+                    <label for="merge-source">重复档案（待归并）</label>
+                    <select id="merge-source" name="sourceId" required></select>
                   </div>
                   <div class="field-group">
-                    <label for="merge-target">目标候选人 ID</label>
-                    <input id="merge-target" name="targetId" inputmode="numeric" pattern="[1-9][0-9]{0,17}" required>
+                    <label for="merge-target">保留主档案</label>
+                    <select id="merge-target" name="targetId" required></select>
                   </div>
                 </div>
                 <div class="field-group">
@@ -156,8 +156,8 @@
                       <p>用当前岗位规则重新评估。</p>
                     </div>
                     <div class="action-menu-item">
-                      <a href="#routing-panel" data-open-panel>查看分流操作</a>
-                      <p>查看历史或覆盖当前分流。</p>
+                      <a href="#routing-panel" data-open-panel>查看队列操作</a>
+                      <p>查看历史或手动调整队列。</p>
                     </div>
                     <div class="action-menu-item">
                       <a href="#verification-panel" data-open-panel>打开人工验证</a>
@@ -178,7 +178,7 @@
             <div id="evaluation" class="evidence-grid"></div>
             <div class="decision-grid">
               <form id="decision-form" aria-labelledby="decision-title">
-                <h3 id="decision-title">招聘决定</h3>
+                <h3 id="decision-title">面试决定</h3>
                 <div class="field-group">
                   <label for="decision-reason">理由（推进选填，暂缓或不合适必填）</label>
                   <textarea id="decision-reason" name="reason" rows="2"></textarea>
@@ -189,17 +189,17 @@
                   <button type="submit" value="close" class="outline">不合适</button>
                 </div>
               </form>
-              <p id="review-warning" hidden>当前评估已退回，请展开「改分 / 退回重核」重新确认或改分。</p>
+              <p id="review-warning" hidden>当前评估已退回，请展开「改分与复核」重新确认或改分。</p>
               <details id="review-panel" class="workbench-detail">
-                <summary>改分 / 退回重核</summary>
+                <summary>改分与复核</summary>
                 <form id="review-form" aria-labelledby="review-title">
-                  <h3 id="review-title">评估复核</h3>
+                  <h3 id="review-title">改分与复核</h3>
                   <div class="field-group">
                     <label for="review-outcome">复核结果</label>
                     <select id="review-outcome" name="outcome">
-                      <option value="confirm">确认</option>
-                      <option value="revise">修订</option>
-                      <option value="reject">驳回</option>
+                      <option value="confirm">认可评估</option>
+                      <option value="revise">改分</option>
+                      <option value="reject">退回重核</option>
                     </select>
                   </div>
                   <fieldset id="revision-inputs" hidden>
@@ -226,23 +226,23 @@
               </details>
             </div>
             <details class="workbench-detail" id="routing-panel">
-              <summary>分流历史与覆盖</summary>
+              <summary>队列历史与调整</summary>
               <ol id="routing-history" class="event-list"></ol>
-              <button id="more-routes" type="button" class="outline btn-sm" hidden>加载更早的分流</button>
+              <button id="more-routes" type="button" class="outline btn-sm" hidden>加载更早的队列</button>
               <form id="routing-form" class="panel-form">
                 <div class="field-group">
-                  <label for="routing-route">更新分流</label>
+                  <label for="routing-route">更新队列</label>
                   <select id="routing-route" name="route">
-                    <option value="hr_review">HR 审核</option>
-                    <option value="needs_info">待补充信息</option>
-                    <option value="manual_review">人工复核</option>
+                    <option value="hr_review">资料齐备·待决定</option>
+                    <option value="needs_info">待补材料</option>
+                    <option value="manual_review">硬条件/冲突待核实</option>
                   </select>
                 </div>
                 <div class="field-group">
-                  <label for="routing-reason">分流理由</label>
+                  <label for="routing-reason">队列理由</label>
                   <textarea id="routing-reason" name="reason" rows="2" maxlength="2000" required></textarea>
                 </div>
-                <button type="submit" class="outline">覆盖当前分流</button>
+                <button type="submit" class="outline">手动调整队列</button>
               </form>
             </details>
             <details class="workbench-detail" id="verification-panel">
@@ -276,7 +276,7 @@
                   <label for="thread-account">授权发件账号</label>
                   <select id="thread-account" name="account" required></select>
                 </div>
-                <button type="submit" class="outline">打开会话</button>
+                <button type="submit" class="outline">开始邮件沟通</button>
                 <fieldset class="topics">
                   <legend>标准追问主题（选填）</legend>
                   <label class="checkbox" for="topic-interest">
@@ -293,8 +293,8 @@
               <div id="threads"></div>
             </section>
             <div id="withdraw-zone" class="danger-zone">
-              <p class="danger-zone-copy">危险操作：代录撤回后将停止该候选人的未派发邮件与待处理评估。</p>
-              <button id="withdraw" type="button" class="outline danger">代录撤回</button>
+              <p class="danger-zone-copy">危险操作：标记候选人已撤回后将停止该候选人的未派发邮件与待处理评估。</p>
+              <button id="withdraw" type="button" class="outline danger">标记候选人已撤回</button>
             </div>
           </aside>
         </div>
@@ -412,24 +412,27 @@
         <label data-label-for="description">硬性技能描述</label>
         <input data-field="description" maxlength="2000">
       </div>
-      <div class="field-grid">
-        <div class="field-group">
-          <label data-label-for="accept">正面匹配词（每行一项，留空沿用描述）</label>
-          <textarea data-field="accept" rows="2"></textarea>
+      <details class="workbench-detail">
+        <summary>高级匹配规则</summary>
+        <div class="field-grid">
+          <div class="field-group">
+            <label data-label-for="accept">命中关键词（每行一项，留空沿用描述）</label>
+            <textarea data-field="accept" rows="2"></textarea>
+          </div>
+          <div class="field-group">
+            <label data-label-for="reject">排除关键词（每行一项）</label>
+            <textarea data-field="reject" rows="2"></textarea>
+          </div>
         </div>
         <div class="field-group">
-          <label data-label-for="reject">反面排除词（每行一项）</label>
-          <textarea data-field="reject" rows="2"></textarea>
+          <label data-label-for="matchMode">匹配方式</label>
+          <select data-field="matchMode">
+            <option value="exact">完全一致</option>
+            <option value="token">按关键词</option>
+            <option value="context">按语境</option>
+          </select>
         </div>
-      </div>
-      <div class="field-group">
-        <label data-label-for="matchMode">匹配方式</label>
-        <select data-field="matchMode">
-          <option value="exact">整段匹配</option>
-          <option value="token">词项匹配</option>
-          <option value="context">上下文匹配</option>
-        </select>
-      </div>
+      </details>
       <button type="button" data-remove class="outline btn-sm">移除硬性条件</button>
     </fieldset>
   </template>

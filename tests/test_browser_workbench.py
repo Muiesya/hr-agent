@@ -218,6 +218,33 @@ def test_browser_job_publication_and_mobile_application(prepared_app, tmp_path):
             desktop.screenshot(path=tmp_path / "workbench.png")
             mobile.screenshot(path=tmp_path / "candidate-form.png")
             assert_no_horizontal_overflow(desktop)
+            desktop.locator("#upload-resumes").set_input_files({
+                "name": "second.docx",
+                "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "buffer": make_docx(["Name: Browser Sam", "Email: sam@example.invalid", "Skills", "Python"]),
+            })
+            with desktop.expect_response(lambda reply: reply.url.endswith("/imports")) as imported:
+                desktop.get_by_role("button", name="上传", exact=True).click()
+            intake.process_batch(org, int(imported.value.json()["id"]))
+            panel = desktop.locator("#merge-panel")
+            panel.locator("summary").click()
+            expect(panel.locator('input[inputmode="numeric"]')).to_have_count(0)
+            source = panel.locator("select#merge-source")
+            target = panel.locator("select#merge-target")
+            expect(source.locator("option")).to_have_count(3)
+            for select, name in [(source, "Browser Sam"), (target, "Browser Casey")]:
+                label = select.locator("option", has_text=name).inner_text()
+                assert re.fullmatch(name + r" · 申请编号 \d+", label)
+                select.select_option(label=label)
+            expected = (source.input_value(), target.input_value())
+            panel.get_by_label("合并复核理由").fill("电话确认两份档案来自同一人")
+            with desktop.expect_response(lambda reply: reply.url.endswith("/candidate-merge-reviews")) as merged:
+                panel.get_by_role("button", name="提交合并复核").click()
+            assert merged.value.status == 201
+            body = merged.value.request.post_data_json
+            assert (body["sourceCandidateId"], body["targetCandidateId"]) == expected
+            expect(desktop.get_by_role("status")).to_have_text("合并复核已记录。")
+            assert_no_horizontal_overflow(desktop)
             assert not problems, problems
         finally:
             browser.close()
@@ -241,7 +268,9 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, scena
     def configure(page):
         page.get_by_label("最低薪资").fill("12000")
         page.get_by_label("最高薪资").fill("18000")
-        page.get_by_label("反面排除词").fill("从未使用 Python")
+        expect(page.get_by_label("匹配方式")).to_be_hidden()
+        page.get_by_text("高级匹配规则", exact=True).click()
+        page.get_by_label("排除关键词").fill("从未使用 Python")
         page.get_by_label("匹配方式").select_option("token")
         page.get_by_label("软性条件").fill("能编写交付文档")
         page.get_by_label("加分条件").fill("有渠道联调经验")
@@ -272,8 +301,13 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, scena
             invitation = workbench.create_invite("工作台验收岗位", configure)
             desktop.get_by_role("button", name="新增草稿", exact=True).click()
             expect(desktop.get_by_label("最低薪资")).to_have_value("12000")
-            expect(desktop.get_by_label("反面排除词")).to_have_value("从未使用 Python")
+            expect(desktop.get_by_label("匹配方式")).to_be_hidden()
+            desktop.get_by_text("高级匹配规则", exact=True).click()
+            expect(desktop.get_by_label("排除关键词")).to_have_value("从未使用 Python")
             expect(desktop.get_by_label("匹配方式")).to_have_value("token")
+            desktop.get_by_label("匹配方式").select_option("context")
+            expect(desktop.get_by_label("匹配方式")).to_have_value("context")
+            desktop.once("dialog", lambda dialog: dialog.accept())
             expect(desktop.get_by_label("维度名称").last).to_have_value("交付质量")
             desktop.get_by_role("dialog").get_by_role("button", name="关闭", exact=True).click()
             mobile = mobile_context.new_page()
@@ -287,10 +321,10 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, scena
                 conn.execute("INSERT INTO recruitment.verification_requests (org_id,application_id,question_key,question) "
                              "VALUES (%s,%s,'browser-check','能否参加样例验证？')", (org, application))
 
-            routes = desktop.get_by_role("group", name="分流筛选")
+            routes = desktop.get_by_role("group", name="队列筛选")
             states = desktop.get_by_role("group", name="状态筛选")
-            routes.get_by_role("button", name="待补充信息", exact=True).click()
-            expect(routes.get_by_role("button", name="待补充信息", exact=True)).to_have_attribute("aria-pressed", "true")
+            routes.get_by_role("button", name="待补材料", exact=True).click()
+            expect(routes.get_by_role("button", name="待补材料", exact=True)).to_have_attribute("aria-pressed", "true")
             expect(desktop).to_have_url(re.compile(r"\?route=needs_info$"))
             expect(desktop.get_by_text("没有符合筛选条件的候选人。")).to_be_visible()
             desktop.get_by_role("button", name="清除筛选").click()
@@ -323,9 +357,13 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, scena
             drawer = desktop.get_by_role("complementary", name="证据原文")
             expect(drawer.get_by_role("blockquote")).to_have_text("Python")
             expect(drawer.locator("blockquote mark.evidence-hit")).to_have_text("Python")
-            expect(drawer.get_by_text("来源 · resume")).to_be_visible()
-            expect(drawer.get_by_text("可信度 · source_text")).to_be_visible()
-            expect(drawer.get_by_text(re.compile(r"^定位 · "))).to_be_visible()
+            expect(drawer.get_by_text("来源 · 简历原文")).to_be_visible()
+            expect(drawer.get_by_text("依据类型 · 简历摘录")).to_be_visible()
+            expect(drawer.get_by_text(re.compile(r"^位置 · 第 \d+ 段$"))).to_be_visible()
+            expect(drawer).not_to_contain_text(re.compile(r"\b(?:resume|source_text)\b"))
+            expect(drawer.locator(".evidence-locator")).to_be_hidden()
+            drawer.get_by_text("原始位置详情").click()
+            expect(drawer.locator(".evidence-locator")).to_contain_text('"paragraph"')
             expect(desktop.get_by_text(re.compile(r"^评估器版本 · "))).to_be_visible()
             expect(desktop.get_by_text("2/2 维度有据")).to_be_visible()
             assert_triple_encoded_pills(desktop)
@@ -334,16 +372,16 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, scena
             expect(desktop.locator("#drawer-backdrop")).to_be_hidden()
             expect(evidence).to_be_focused()
             expect(desktop.get_by_role("heading", name="交付质量")).to_be_visible()
-            desktop.get_by_text("分流历史与覆盖", exact=True).click()
-            desktop.get_by_label("分流理由").fill("补充候选人情况已核实")
-            desktop.get_by_role("button", name="覆盖当前分流").click()
-            expect(desktop.get_by_role("status")).to_contain_text("分流已更新")
-            routes.get_by_role("button", name="HR 审核", exact=True).click()
-            expect(desktop.get_by_role("button", name=re.compile("Browser Casey.*HR 审核"))).to_be_visible()
+            desktop.get_by_text("队列历史与调整", exact=True).click()
+            desktop.get_by_label("队列理由").fill("补充候选人情况已核实")
+            desktop.get_by_role("button", name="手动调整队列").click()
+            expect(desktop.get_by_role("status")).to_contain_text("队列已更新")
+            routes.get_by_role("button", name="资料齐备·待决定", exact=True).click()
+            expect(desktop.get_by_role("button", name=re.compile("Browser Casey.*资料齐备·待决定"))).to_be_visible()
 
             desktop.get_by_label("意向", exact=True).check()
             desktop.get_by_label("到岗时间", exact=True).check()
-            desktop.get_by_role("button", name="打开会话").click()
+            desktop.get_by_role("button", name="开始邮件沟通").click()
             desktop.get_by_label("收件邮箱").fill("browser-casey@example.invalid")
             desktop.get_by_label("首次联系正文").fill("您好，想确认您的入职安排。")
             desktop.get_by_role("button", name="保存首次联系草稿").click()
@@ -364,6 +402,7 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, scena
                 route.fulfill(response=response, json=task)
 
             desktop.route("**/tasks/*", task_diagnostics, times=1)
+            desktop.get_by_text("派发进度", exact=True).click()
             desktop.get_by_role("button", name="查询任务状态").click()
             expect(desktop.get_by_text(re.compile(r"^任务 \d+ · 排队中$"))).to_be_visible()
             expect(desktop.get_by_text("任务错误 · fixture_task_error")).to_be_visible()
@@ -385,19 +424,20 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, scena
             reviews = []
             desktop.on("request", lambda req: reviews.append(req.post_data_json)
                        if req.url.endswith("/reviews") and req.method == "POST" else None)
+            endpoint = f"/applications/{application}"
+            decisions = []
+            desktop.on("request", lambda req: decisions.append(req.post_data_json)
+                       if req.url.endswith(endpoint + "/decisions") and req.method == "POST" else None)
             for action in ("暂缓考虑", "不合适"):
                 desktop.get_by_role("button", name=action, exact=True).click()
                 expect(desktop.locator("#workflow-error")).to_have_text("暂缓考虑或不合适必须填写理由。")
                 expect(desktop.locator("#decision-reason")).to_be_focused()
             assert not reviews
-            endpoint = f"/applications/{application}"
-            decisions = []
-            desktop.on("request", lambda req: decisions.append(req.post_data_json)
-                       if req.url.endswith(endpoint + "/decisions") and req.method == "POST" else None)
+            assert not decisions
             if scenario == "reject":
-                desktop.get_by_text("改分 / 退回重核", exact=True).click()
+                desktop.locator("summary", has_text="改分与复核").click()
                 desktop.locator("#review-outcome").select_option("reject")
-                desktop.get_by_role("form", name="评估复核").get_by_label("理由", exact=True).fill("证据需要重核")
+                desktop.get_by_role("form", name="改分与复核").get_by_label("理由", exact=True).fill("证据需要重核")
                 desktop.get_by_role("button", name="保存复核").click()
                 expect(desktop.get_by_role("status")).to_have_text("复核已记录。")
                 expect(desktop.locator("#decision-form")).to_be_hidden()
@@ -432,10 +472,10 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, scena
                 assert problems == [f"409 {created.value.url.removesuffix('/reviews')}/decisions"]
                 problems.clear()
             if revise:
-                desktop.get_by_text("改分 / 退回重核", exact=True).click()
+                desktop.locator("summary", has_text="改分与复核").click()
                 desktop.locator("#review-outcome").select_option("revise")
                 desktop.locator("#review-score").fill("85")
-                desktop.get_by_role("form", name="评估复核").get_by_label("理由", exact=True).fill("证据支持评分")
+                desktop.get_by_role("form", name="改分与复核").get_by_label("理由", exact=True).fill("证据支持评分")
                 desktop.get_by_role("button", name="保存复核").click()
                 expect(desktop.get_by_role("status")).to_have_text("复核已记录。")
                 assert reviews[0]["scoreRevisions"][0]["evidenceId"]

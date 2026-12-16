@@ -117,7 +117,7 @@ def session_app(mail_app):
 def test_browser_session_templates_and_logout(prepared_app, mail_app):
     from playwright.sync_api import expect, sync_playwright
 
-    _, _, org, token = prepared_app
+    _, intake, org, token = prepared_app
     with serve(session_app(mail_app)) as url, sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=os.getenv("HR_AGENT_BROWSER_EXECUTABLE"))
         try:
@@ -187,13 +187,18 @@ def test_browser_session_templates_and_logout(prepared_app, mail_app):
             page.locator("#upload-resumes").set_input_files({
                 "name": "session.docx",
                 "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                "buffer": make_docx(["Name: Cookie", "Email: cookie@example.invalid"]),
+                "buffer": make_docx(["Name: Browser Cookie", "Email: cookie@example.invalid", "Skills", "SQL"]),
             })
             with page.expect_response("**/imports") as imported, page.expect_response("**/uploads/*") as uploaded:
                 page.get_by_role("button", name="上传", exact=True).click()
             for result in (uploaded.value, imported.value):
                 assert result.ok and result.request.headers["x-csrf-token"] == csrf
                 assert "authorization" not in result.request.headers
+            # Response headers arrive before the body. Let the import and its poll finish before reload.
+            intake.process_batch(org, int(imported.value.json()["id"]))
+            candidates = page.locator("#candidate-list")
+            expect(candidates).to_contain_text("Browser Cookie", timeout=20000)
+            expect(candidates).to_have_attribute("aria-busy", "false")
             with page.expect_response("**/auth/session") as restored:
                 page.reload()
             assert restored.value.status == 200

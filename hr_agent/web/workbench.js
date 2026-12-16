@@ -160,7 +160,7 @@ function beginPoll(kind, work) {
       if (!result || !terminal.includes(result.status)) return poll.schedule();
       poll.schedule = null;
       try {
-        await finish(result);
+        await finish(result, current);
       } catch (error) {
         if (current()) notice(error.message, true);
       } finally {
@@ -743,7 +743,8 @@ async function loadMail(state) {
   if (!cards.length && !form.hidden) {
     byId("threads").append(node("p", "填写补问邮件，保存后需人工批准才会发送。", "secondary"), draftForm(state));
   } else if (!cards.length) {
-    byId("threads").append(node("p", "暂无邮件沟通。", "secondary"));
+    const message = accounts.items.length ? "暂无邮件沟通。" : "暂无授权发件账号。";
+    byId("threads").append(node("p", message, "secondary"));
   }
 }
 
@@ -847,11 +848,11 @@ async function renderThread(state, thread) {
   header.append(node("h3", modes[thread.mode] || "邮件沟通"));
   const editable = thread.mode === "agent" && state.item.status !== "withdrawn";
   if (editable) {
-    header.append(action("人工接管", () => openReason("人工接管邮件会话", async (reason) => {
+    header.append(action("人工接管", () => openReason("人工接管邮件沟通", async (reason) => {
       await post(connection, path + "/takeovers", { expectedVersion: thread.version, reason });
       await Promise.all([loadMail(state), loadOpenAudit(state.work)]);
       notice("已切换为人工邮件沟通。", false, "success");
-    }, "接管后系统不再自动起草或跟进此会话。"), "outline btn-sm"));
+    }, "接管后系统不再自动起草或跟进本次邮件沟通。"), "outline btn-sm"));
   }
   card.append(header);
   if (editable && !drafts.items.length) card.append(draftForm(state, path));
@@ -1146,16 +1147,17 @@ onSubmit(byId("upload-form"), async (data) => {
   const work = job;
   const files = data.getAll("resumes").filter((item) => item.size > 0);
   if (!files.length) throw Error("请选择至少一份简历。");
-  const watch = beginPoll("简历", work);
   const manifest = await uploadFiles(jobPath(work), work.session.token, files);
   if (work !== job) return;
   const path = jobPath(work) + "/imports";
   const batch = await post(work.session, path, manifest);
   if (work !== job) return;
+  const watch = beginPoll("简历", work);
   byId("upload-form").reset();
   watch(path + "/" + batch.id, ["processed", "failed"], async (result) => {
-    const duplicates = result.files.filter((file) => file.errorCode === "possible_duplicate").length;
-    const failures = result.files.filter((file) => file.status === "failed").length;
+    const entries = result.files || [];
+    const duplicates = entries.filter((file) => ["possible_duplicate", "identity_conflict"].includes(file.errorCode)).length;
+    const failures = entries.filter((file) => file.status === "failed").length;
     notice("简历处理完成，疑重文件 " + duplicates + " 份，失败 " + failures + " 份。",
       result.status === "failed", duplicates || failures ? "warning" : "success");
     await loadCandidates(work);
@@ -1211,14 +1213,17 @@ byId("evaluation-select").addEventListener("change", () => runAction(async () =>
 }));
 bindButton("evaluate", async () => {
   const state = candidate;
-  const watch = beginPoll("评估", state.work);
   const path = applicationPath(state) + "/evaluations";
   const accepted = await post(state.work.session, path, {
     jobVersion: state.work.currentVersion, expectedVersion: state.item.version,
   });
-  watch(path + "/" + accepted.runId, ["complete", "failed"], async (result) => {
-    notice(result.status === "failed" ? "评估失败，请查看评估详情。" : "评估已完成。", result.status === "failed");
+  if (state !== candidate) return;
+  const watch = beginPoll("评估", state.work);
+  watch(path + "/" + accepted.runId, ["complete", "failed"], async (result, current) => {
     await refreshCandidate(candidate, accepted.runId);
+    if (!current()) return;
+    if (result.status === "failed") notice("评估失败，请查看评估详情。", true);
+    else notice("评估已完成。", false, "success");
   });
 });
 byId("withdraw").addEventListener("click", () => {

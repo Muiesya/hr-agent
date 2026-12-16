@@ -59,7 +59,7 @@ class Workbench:
         self.page.get_by_label("HR 访问凭证").fill(token)
         self.page.get_by_role("button", name="连接", exact=True).click()
 
-    def create_invite(self, title, configure=None):
+    def create_draft(self, title, configure=None):
         from playwright.sync_api import expect
 
         self.page.get_by_role("button", name="新建").click()
@@ -72,6 +72,11 @@ class Workbench:
             self.page.get_by_role("button", name="保存草稿").click()
         assert saved.value.ok, saved.value.text()
         expect(self.page.get_by_role("heading", name=title)).to_be_visible()
+
+    def create_invite(self, title, configure=None):
+        from playwright.sync_api import expect
+
+        self.create_draft(title, configure)
         self.page.get_by_role("button", name="发布草稿").click()
         expect(self.page.get_by_role("status")).to_have_text("岗位已发布。")
         self.page.get_by_text("岗位更多操作", exact=True).click()
@@ -199,6 +204,7 @@ def test_browser_job_publication_and_mobile_application(prepared_app, tmp_path):
             monitor_browser(desktop, problems)
             workbench = Workbench(desktop, url)
             workbench.connect(org, token)
+            workbench.create_draft("切岗验收")
             invitation = workbench.create_invite("平台工程师验收")
             mobile = mobile_context.new_page()
             monitor_browser(mobile, problems)
@@ -252,24 +258,57 @@ def test_browser_job_publication_and_mobile_application(prepared_app, tmp_path):
             expect(desktop.get_by_role("status")).to_have_text("合并复核已记录。")
             assert_no_horizontal_overflow(desktop)
             assert not problems, problems
+            def upload_batch():
+                desktop.locator("#upload-resumes").set_input_files({
+                    "name": "missing.docx",
+                    "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    "buffer": make_docx(["Name: Missing"]),
+                })
+                desktop.get_by_role("button", name="上传", exact=True).click()
+
             stopped = []
 
-            def missing_batch(route):
+            def batch_response(route):
                 stopped.append(route.request.url)
-                route.fulfill(status=404, json={"error": {"code": "resource_not_found"}})
+                route.fulfill(status=status, json=payload)
 
-            desktop.route("**/imports/*", missing_batch)
-            desktop.locator("#upload-resumes").set_input_files({
-                "name": "missing.docx",
-                "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                "buffer": make_docx(["Name: Missing"]),
-            })
-            desktop.get_by_role("button", name="上传", exact=True).click()
-            expect(desktop.locator("#workflow-error")).to_contain_text("记录不存在或无权查看")
+            desktop.route("**/imports/*", batch_response)
+            for status, code, message in [
+                (404, "resource_not_found", "记录不存在或无权查看"),
+                (401, "unauthorized", "查询授权失效，请重新连接"),
+            ]:
+                payload = {"error": {"code": code}}
+                upload_batch()
+                expect(desktop.locator("#workflow-error")).to_contain_text(message)
+                desktop.wait_for_timeout(1300)
+                assert len(stopped) == 1
+                assert problems == [f"{status} {stopped[0]}"]
+                problems.clear()
+                stopped.clear()
+
+            desktop.get_by_role("button", name=re.compile("Browser Sam")).click()
+            expect(desktop.locator("#candidate-name")).to_have_text("Browser Sam")
+            desktop.route("**/evaluations", lambda route: route.fulfill(
+                status=202, json={"runId": "987654"}), times=1)
+            status, payload = 200, {"status": "pending"}
+            desktop.route("**/evaluations/987654", batch_response)
+            desktop.locator("#candidate-actions summary").click()
+            with desktop.expect_response("**/evaluations/987654"):
+                desktop.locator("#evaluate").click()
+            desktop.get_by_role("button", name=re.compile("Browser Casey")).click()
+            expect(desktop.locator("#candidate-name")).to_have_text("Browser Casey")
             desktop.wait_for_timeout(1300)
             assert len(stopped) == 1
-            assert problems == [f"404 {stopped[0]}"]
-            problems.clear()
+            expect(desktop.locator("#candidate-name")).to_have_text("Browser Casey")
+            stopped.clear()
+
+            with desktop.expect_response("**/imports/*"):
+                upload_batch()
+            desktop.get_by_role("button", name="切岗验收", exact=True).click()
+            expect(desktop.get_by_role("heading", name="切岗验收")).to_be_visible()
+            desktop.wait_for_timeout(1300)
+            assert len(stopped) == 1
+            expect(desktop.locator("#candidate-list")).not_to_contain_text("Browser Sam")
             assert not problems, problems
         finally:
             browser.close()

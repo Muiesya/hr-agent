@@ -6,6 +6,7 @@ from uuid import uuid4
 import pytest
 
 from hr_agent.hr_review import HRReviewService, rank_scores
+from hr_agent.ingest import fingerprint
 from test_evaluation import evaluation_app
 from test_routing import routing_app
 
@@ -80,6 +81,12 @@ def test_hr_reviews_report_and_idempotent_decision(hr_app):
         decided = client.post(application_url + "/decisions", headers=headers, json=body)
         assert decided.status_code == 201, decided.json()
         assert decided.json()["jobVersion"] == 1
+        with intake.transaction(org) as conn:
+            stored = conn.execute(
+                "SELECT request_fingerprint FROM recruitment.application_decisions WHERE id=%s",
+                (int(decided.json()["id"]),),
+            ).fetchone()
+            assert stored["request_fingerprint"] == fingerprint(body)
         assert client.post(application_url + "/decisions", headers=headers, json=body).json() == decided.json()
         events = client.get(f"{root}/jobs/{job}/audit-events", headers=auth).json()["items"]
         assert {entry["action"] for entry in events} == {"evaluation_review", "application_decision"}
@@ -215,6 +222,9 @@ def test_verification_permissions_and_withdrawn_writes(hr_app, verification_api)
     for subject, tenant in [(no_grant_subject, org), (actor.subject, org + 1)]:
         token = codec.issue(kind="hr", subject=subject, org_id=tenant)
         other = {"Authorization": f"Bearer {token}", "Idempotency-Key": "not-authorized"}
+        decision = {"runId": "1", "expectedVersion": 1, "decision": "advance", "reason": "Proceed"}
+        denied = client.post(url + "/decisions", headers=other, json=decision)
+        assert denied.status_code == 404 and denied.json()["error"]["code"] == "resource_not_found"
         assert client.get(questions, headers=other).status_code == 404
         assert client.post(status_url, headers=other, json=body).status_code == 404
         assert client.post(url + "/evidence", headers=other, json=evidence).status_code == 404
@@ -240,3 +250,86 @@ def test_verification_permissions_and_withdrawn_writes(hr_app, verification_api)
         response = client.post(path, headers=headers, json=payload)
         assert response.status_code == 409 and response.json()["error"]["code"] == "invalid_transition"
     assert client.get(questions, headers=auth).json()["items"][0]["status"] == "declined"
+
+
+@pytest.mark.parametrize("history", [[], ["confirm"], ["confirm", "reject"]])
+def test_implicit_decision(hr_app, verification_api, history):
+    intake, evaluation, routing, _, _, actor, _, org, job, application, _ = hr_app
+    client, url, auth = verification_api
+    run = evaluation.create(actor, application, 1, 1, "run")["runId"]
+    evaluation.process(org, int(run))
+    assert routing.route_run(org, int(run))["route"] == "hr_review"
+    headers = {**auth, "Idempotency-Key": "decision"}
+    version = 2
+    prior = history[-1] if history else None
+    for action in history:
+        response = client.post(url + "/reviews", headers={**auth, "Idempotency-Key": action},
+                               json={"runId": str(run), "decision": action, "reason": "Checked"})
+        assert response.status_code == 201
+        version += 1
+    body = {"runId": str(run), "expectedVersion": version, "decision": "advance", "reason": "Proceed"}
+
+    def post(**changes):
+        return client.post(url + "/decisions", headers=headers, json={**body, **changes})
+
+    for action in ("hold", "close"):
+        assert post(decision=action, reason="").status_code == 400
+    stale = post(expectedVersion=version - 1)
+    assert stale.status_code == 409 and stale.json()["error"]["code"] == "stale_version"
+    result = post()
+    if prior == "reject":
+        assert result.status_code == 409 and result.json()["error"]["code"] == "manual_review_required"
+        body["decision"] = "hold"
+        result = post()
+    assert result.status_code == 201, result.json()
+    if prior:
+        assert result.json()["reviewId"] == response.json()["id"]
+    assert post().json() == result.json()
+    conflict = post(confirmReviewReason="Changed")
+    assert conflict.status_code == 409 and conflict.json()["error"]["code"] == "idempotency_conflict"
+    root = f"/api/v1/organizations/{org}/jobs/{job}"
+    events = client.get(root + "/audit-events", headers=auth).json()["items"]
+    actions = [item["action"] for item in events]
+    assert actions.count("evaluation_review") == max(1, len(history))
+    assert actions.count("application_decision") == 1
+    with intake.transaction(org) as conn:
+        reviews = conn.execute(
+            "SELECT id,decision,reason FROM recruitment.evaluation_reviews WHERE run_id=%s ORDER BY id",
+            (int(run),),
+        ).fetchall()
+        assert [row["decision"] for row in reviews] == (history or ["confirm"])
+        assert str(reviews[-1]["id"]) == result.json()["reviewId"]
+        if not prior:
+            assert reviews[0]["reason"] == "HR 评审后确认评估"
+        assert conn.execute("SELECT revision FROM recruitment.applications WHERE id=%s",
+                            (application,)).fetchone()["revision"] == version + 1
+
+
+def test_implicit_decision_rolls_back_on_audit_failure(hr_app, monkeypatch):
+    from hr_agent import hr_review
+
+    intake, evaluation, routing, service, _, actor, _, org, job, application, _ = hr_app
+    run = evaluation.create(actor, application, 1, 1, "run")["runId"]
+    evaluation.process(org, int(run))
+    routing.route_run(org, int(run))
+    original = hr_review.audit
+
+    def fail_decision_audit(*args):
+        if args[5] == "application_decision":
+            raise RuntimeError("audit unavailable")
+        return original(*args)
+
+    body = {"runId": str(run), "expectedVersion": 2, "decision": "advance",
+            "reason": "Proceed", "confirmReviewReason": "Verified manually"}
+    with monkeypatch.context() as patch:
+        patch.setattr(hr_review, "audit", fail_decision_audit)
+        with pytest.raises(RuntimeError, match="audit unavailable"):
+            service.create_decision(actor, application, "decision", body)
+    with intake.transaction(org) as conn:
+        assert not conn.execute("SELECT id FROM recruitment.evaluation_reviews WHERE run_id=%s", (int(run),)).fetchall()
+        assert not conn.execute("SELECT id FROM recruitment.application_decisions WHERE run_id=%s", (int(run),)).fetchall()
+        assert not conn.execute("SELECT id FROM recruitment.audit_logs WHERE job_id=%s", (job,)).fetchall()
+    service.create_decision(actor, application, "decision", body)
+    with intake.transaction(org) as conn:
+        assert conn.execute("SELECT reason FROM recruitment.evaluation_reviews WHERE run_id=%s",
+                            (int(run),)).fetchone()["reason"] == "Verified manually"

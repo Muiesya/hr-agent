@@ -44,7 +44,7 @@
 | reviews.create | POST /applications/{applicationId}/reviews | runId, decision, reason, scoreRevisions? | 201 EvaluationReview | 对应岗位 HR |
 | recommendations.create | POST /jobs/{jobId}/recommendations | jobVersion, profileVersion? | 201 批次 ID 与 statusUrl | 岗位 HR |
 | recommendations.get | GET /jobs/{jobId}/recommendations/{batchId} | cursor?, limit? | 200 RecommendationBatch，含推荐项分页 | 岗位 HR |
-| decisions.create | POST /applications/{applicationId}/decisions | runId, reviewId, decision, expectedVersion, reason | 201 ApplicationDecision | 对应岗位 HR |
+| decisions.create | POST /applications/{applicationId}/decisions | runId, reviewId?, confirmReviewReason?, decision, expectedVersion, reason | 201 ApplicationDecision | 对应岗位 HR |
 | threads.list | GET /applications/{applicationId}/threads | cursor?, limit? | 200 Thread[] 分页 | 对应岗位 HR |
 | threads.create | POST /applications/{applicationId}/threads | accountId, standardTopics? | 201 Thread | 对应岗位 HR |
 | threads.messages | GET /threads/{threadId}/messages | cursor?, limit? | 200 Message[] 分页 | 对应岗位 HR |
@@ -98,6 +98,8 @@
 | Thread / Message / OutboundAction | Thread 含 id、mode、version。Message 含 id、direction、recordedAt、bodyPreview、verificationRequestId?。OutboundAction 含 id、threadId、version、mode（first_contact/standard_follow_up）、status、recipient、body、approvalId?、approvalDecision?、taskId? |
 | Approval / Takeover / Task | Approval 含 id、actionId、version、decision（approved/denied）、decidedAt。Takeover 含 threadId、version、alreadyDispatchedActionIds。Task 含 id、status、version、lastTransitionAt、kind、errorCode?、steps（key、attempt、operation?、status、errorCode?、outputRef?、durationMs?） |
 | 其余输出 | MergeReview 含 id、decision、reviewerId。Withdrawal 含 id、applicationId、withdrawnAt。DownloadGrant 含 url、expiresAt。TaskAccepted 含 taskId、statusUrl。AuditEvent 含 id、actorId?、objectType、objectId、action、reason、occurredAt |
+
+招聘决定须提供非空 reason（含 hold、close）。省略 reviewId 时复用当前 runId 最新复核。最新为 reject 时不覆盖，advance 返回 409 manual_review_required，hold、close 仍可引用该复核。没有复核时以 confirmReviewReason（1–2000 字，默认「HR 评审后确认评估」）创建 confirm。复核与决定分别审计，在同一事务提交或回滚，申请版本仅加一。响应仍含实际 reviewId。显式指定 reviewId 且未提供新字段时沿用原指纹与行为。同键同请求重放返回原结果，变更请求返回 409 idempotency_conflict。版本过期、非法状态转换分别返回 409 stale_version、invalid_transition，越权返回 404 resource_not_found。
 
 分流路由为 `hr_review`、`needs_info`、`manual_review`。条件为 `met`、`unmet`、`unknown`、`conflict`。任务为 `queued`、`running`、`paused`、`succeeded`、`failed`、`cancelled`。出站为 `draft`、`dispatching`、`unknown`、`sent`、`failed`、`cancelled`。任务转换命令为 `pause`、`resume`、`cancel`。
 

@@ -27,7 +27,8 @@ class ReviewRequest(Input):
 
 class DecisionRequest(Input):
     run_id: RESOURCE_ID = Field(alias="runId")
-    review_id: RESOURCE_ID = Field(alias="reviewId")
+    review_id: RESOURCE_ID | None = Field(alias="reviewId", default=None)
+    confirm_review_reason: str | None = Field(alias="confirmReviewReason", default=None, min_length=1, max_length=2000)
     expected_version: int = Field(alias="expectedVersion", ge=1, strict=True)
     decision: Literal["advance", "hold", "close"]
     reason: str = Field(min_length=1, max_length=2000)
@@ -123,7 +124,9 @@ def install_hr_routes(app, service, hr_actor):
     @app.post(application + "/decisions", status_code=201)
     def decision(org_id: RESOURCE_ID, application_id: RESOURCE_ID, body: DecisionRequest,
                  key: IDEMPOTENCY_KEY, response: Response, identity=Depends(hr_actor)):
-        result = service.create_decision(identity, int(application_id), key, body.model_dump(by_alias=True))
+        result = service.create_decision(
+            identity, int(application_id), key, body.model_dump(by_alias=True, exclude_none=True),
+        )
         response.headers["Location"] = f"/api/v1/organizations/{org_id}/applications/{application_id}/decisions"
         return result
 

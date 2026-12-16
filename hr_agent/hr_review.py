@@ -249,7 +249,7 @@ class HRReviewService:
 
     def create_decision(self, actor, application_id, key, payload):
         org_id = actor.org_id
-        run_id, review_id = int(payload["runId"]), int(payload["reviewId"])
+        run_id = int(payload["runId"])
         request_key, digest = self.scoped_key(actor, key), fingerprint(payload)
         with self.intake.transaction(org_id) as conn:
             application, reviewer = self.authorized_application(conn, actor, application_id, lock=True)
@@ -267,12 +267,28 @@ class HRReviewService:
             run = self.current_completed_run(conn, org_id, application_id)
             if not current or not run or current["run_id"] != run_id or run["id"] != run_id:
                 raise IntakeError(409, "stale_version")
+            review_id = int(payload["reviewId"]) if payload.get("reviewId") is not None else None
             review = conn.execute(
-                """SELECT decision FROM recruitment.evaluation_reviews WHERE (org_id,application_id,run_id,id)=(%s,%s,%s,%s)""",
-                (org_id, application_id, run_id, review_id),
+                """SELECT id,decision FROM recruitment.evaluation_reviews
+                   WHERE (org_id,application_id,run_id)=(%s,%s,%s) AND (%s::bigint IS NULL OR id=%s)
+                   ORDER BY id DESC LIMIT 1""",
+                (org_id, application_id, run_id, review_id, review_id),
             ).fetchone()
             if not review:
-                raise IntakeError(404, "resource_not_found")
+                if review_id is not None:
+                    raise IntakeError(404, "resource_not_found")
+                reason = payload.get("confirmReviewReason") or "HR 评审后确认评估"
+                review = conn.execute(
+                    """INSERT INTO recruitment.evaluation_reviews
+                       (org_id,run_id,application_id,job_id,job_version,reviewer_id,decision,reason,
+                        request_key,request_fingerprint)
+                       VALUES (%s,%s,%s,%s,%s,%s,'confirm',%s,%s,%s) RETURNING *""",
+                    (org_id, run_id, application_id, run["job_id"], run["job_version"], reviewer,
+                     reason, fingerprint({"decisionKey": request_key}), digest),
+                ).fetchone()
+                audit(conn, org_id, run["job_id"], reviewer, application_id, "evaluation_review",
+                      reason, {"runId": str(run_id), "scores": []}, self.review_details(conn, review))
+            review_id = review["id"]
             if payload["decision"] == "advance" and (
                 current["route"] != "hr_review" or review["decision"] == "reject"
             ):

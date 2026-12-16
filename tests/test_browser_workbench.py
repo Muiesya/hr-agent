@@ -296,11 +296,11 @@ def test_browser_job_publication_and_mobile_application(prepared_app, tmp_path):
             expect(desktop.get_by_role("status")).to_have_text("合并复核已记录。")
             assert_no_horizontal_overflow(desktop)
             assert not problems, problems
-            def upload_batch():
+            def upload_batch(name="Missing"):
                 desktop.locator("#upload-resumes").set_input_files({
                     "name": "missing.docx",
                     "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                    "buffer": make_docx(["Name: Missing"]),
+                    "buffer": make_docx([f"Name: {name}"]),
                 })
                 desktop.get_by_role("button", name="上传", exact=True).click()
 
@@ -311,12 +311,27 @@ def test_browser_job_publication_and_mobile_application(prepared_app, tmp_path):
                 route.fulfill(status=status, json=payload)
 
             pipeline = "**/imports/*/pipeline-status"
+            with desktop.expect_response("**/imports") as inactive:
+                upload_batch("No Automation")
+            inactive_id = inactive.value.json()["id"]
+            intake.process_batch(org, int(inactive_id))
+            for _ in range(3):
+                with desktop.expect_response(f"**/imports/{inactive_id}/pipeline-status", timeout=6000) as check:
+                    pass
+                snapshot = check.value.json()
+                assert snapshot["batchStatus"] == "processed"
+                assert snapshot["items"][0]["taskStatus"] is None
+                assert snapshot["summary"]["tasksQueued"] == snapshot["summary"]["tasksRunning"] == 0
+            expect(desktop.locator("#candidate-list")).to_contain_text("No Automation")
+            expect(desktop.get_by_role("status")).to_contain_text("简历处理完成")
+            expect(desktop.locator("#workflow-error")).to_be_hidden()
+
             desktop.route(pipeline, lambda route: route.fulfill(json={
                 "batchStatus": "processed", "summary": {"tasksQueued": 0, "tasksRunning": 0},
-                "items": [{"status": "parsed", "taskStatus": state} for state in ("failed", "paused")],
+                "items": [{"status": "parsed", "taskStatus": state} for state in ("failed", "paused", "cancelled")],
             }), times=1)
             upload_batch()
-            expect(desktop.get_by_role("status")).to_contain_text("筛选失败 1 份，暂停 1 份")
+            expect(desktop.get_by_role("status")).to_contain_text("筛选失败 1 份，暂停 1 份，取消 1 份")
 
             def unavailable(route):
                 route.fulfill(status=404, json={"error": {"code": "resource_not_found"}})
@@ -382,6 +397,7 @@ def test_browser_job_publication_and_mobile_application(prepared_app, tmp_path):
             desktop.route(page_two, lambda route: pending.append(route), times=1)
             with desktop.expect_request(page_two):
                 panel.locator("summary").click()
+            payload = {"batchStatus": "queued", "summary": {"tasksQueued": 0, "tasksRunning": 0}, "items": []}
             desktop.route(pipeline, batch_response)
             with desktop.expect_response(pipeline):
                 upload_batch()

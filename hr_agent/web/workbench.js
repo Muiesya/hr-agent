@@ -160,7 +160,7 @@ function beginPoll(kind, work) {
         poll.controller = null;
       }
       if (!current()) return;
-      if (!result || !terminal(result)) return poll.schedule();
+      if (!result || !terminal(result, poll)) return poll.schedule();
       poll.schedule = null;
       try {
         await finish(result, current);
@@ -1148,16 +1148,24 @@ bindButton("recommend", async () => {
     " · " + (item.report.ranking?.score ?? "待验证") + " · " + (item.eligibleNow ? "当前可推进" : "历史推荐")));
   byId("recommendations").replaceChildren(report.items.length ? list : node("p", "没有符合条件的推荐。", "secondary"));
 });
-function importFinished(result) {
+function importFinished(result, poll) {
   if (!result.batchStatus) return ["processed", "failed"].includes(result.status);
   const { batchStatus, summary, items } = result;
-  if (summary.tasksQueued || summary.tasksRunning) return false;
-  if (batchStatus === "failed") return true;
-  return batchStatus === "processed" && items.every((file) => {
-    // Sparse resumes can still be screened. Unresolved identity conflicts cannot.
-    const screenable = file.status === "parsed" || file.errorCode === "insufficient_extractable_data";
-    return !screenable || ["succeeded", "failed", "paused", "cancelled"].includes(file.taskStatus);
-  });
+  const busy = summary.tasksQueued || summary.tasksRunning;
+  if (busy || batchStatus !== "processed") {
+    poll.emptyChecks = 0;
+    return !busy && batchStatus === "failed";
+  }
+  // Sparse resumes can still be screened. Unresolved identity conflicts cannot.
+  const screenable = items.filter((file) =>
+    file.status === "parsed" || file.errorCode === "insufficient_extractable_data");
+  if (screenable.length && screenable.every((file) => !file.taskStatus)) {
+    // Allow scheduling to catch up. Three empty checks also bound the wait for draft jobs or disabled automation.
+    poll.emptyChecks = (poll.emptyChecks || 0) + 1;
+    return poll.emptyChecks >= 3;
+  }
+  poll.emptyChecks = 0;
+  return screenable.every((file) => ["succeeded", "failed", "paused", "cancelled"].includes(file.taskStatus));
 }
 
 onSubmit(byId("upload-form"), async (data) => {
@@ -1179,7 +1187,9 @@ onSubmit(byId("upload-form"), async (data) => {
     const failures = entries.filter((file) => file.status === "failed").length;
     const failed = entries.filter((file) => file.taskStatus === "failed").length;
     const paused = entries.filter((file) => file.taskStatus === "paused").length;
-    const screening = failed || paused ? "筛选失败 " + failed + " 份，暂停 " + paused + " 份。" : "";
+    const cancelled = entries.filter((file) => file.taskStatus === "cancelled").length;
+    const screening = failed || paused || cancelled
+      ? "筛选失败 " + failed + " 份，暂停 " + paused + " 份，取消 " + cancelled + " 份。" : "";
     notice("简历处理完成，疑重文件 " + duplicates + " 份，失败 " + failures + " 份。" + screening,
       (result.batchStatus || result.status) === "failed", duplicates || failures || screening ? "warning" : "success");
     if (work === job && byId("merge-panel").open) refreshMergeOptions();

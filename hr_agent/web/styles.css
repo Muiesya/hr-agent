@@ -124,6 +124,7 @@
   --z-base: 0;
   --z-raised: 10;
   --z-dropdown: 20;
+  --z-notice: 25;
   --z-sticky: 30;
   --z-modal: 40;
   --z-toast: 50;
@@ -808,6 +809,7 @@ legend {
    ========================================================================== */
 
 .notice {
+  --notice-bg: var(--info-bg);
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -815,7 +817,7 @@ legend {
   margin-bottom: var(--space-4);
   border-radius: var(--radius-sm);
   border: 1px solid var(--info-border);
-  background: var(--info-bg);
+  background: var(--notice-bg);
   color: var(--info-text);
   font-size: var(--text-small);
   font-weight: 500;
@@ -825,13 +827,13 @@ legend {
 
 .notice[data-error] {
   border-color: var(--danger-border);
-  background: var(--danger-bg);
+  --notice-bg: var(--danger-bg);
   color: var(--danger-text);
 }
 
 .notice[data-tone="success"] {
   border-color: var(--success-border);
-  background: var(--success-bg);
+  --notice-bg: var(--success-bg);
   color: var(--success-text);
 }
 
@@ -1102,7 +1104,7 @@ legend {
 .filter-options {
   display: flex;
   gap: var(--space-1);
-  overflow-x: auto;
+  flex-wrap: wrap;
   max-width: 100%;
   padding: 2px 2px var(--space-1);
   scrollbar-width: thin;
@@ -1111,7 +1113,10 @@ legend {
 .filter-options button {
   flex: none;
   min-height: 28px;
-  padding: 2px var(--space-3);
+  padding: 2px var(--space-2);
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
   border-radius: var(--radius-pill);
   font-size: var(--text-xs);
   font-weight: 500;
@@ -2234,3 +2239,34 @@ dialog::backdrop {
     justify-content: space-between;
   }
 }
+
+.notice[data-tone="warning"] {
+  --notice-bg: var(--warning-bg);
+  border-color: var(--warning-border);
+  color: var(--warning-text);
+}
+
+#main > #status, #main > #workflow-error {
+  position: sticky;
+  top: calc(var(--density-row) + var(--space-2));
+  z-index: var(--z-notice);
+  background-color: var(--bg-surface);
+  background-image: linear-gradient(var(--notice-bg), var(--notice-bg));
+  box-shadow: var(--shadow-sm);
+}
+
+.intro { display: grid; gap: var(--space-3); justify-items: start; }
+.invite-input-row { display: flex; gap: var(--space-2); align-items: center; min-width: 0; }
+#invite-url { flex: 1 1 auto; min-width: 0; }
+#copy-invite { flex: none; }
+.candidate-list.is-refreshing { opacity: 0.65; transition: opacity var(--transition-fast); }
+#candidate-panel { scroll-margin-top: calc(var(--density-row) + 6rem); }
+#candidate-name:focus:not(:focus-visible) { outline: none; }
+#candidate-contact, .template-preview { overflow-wrap: anywhere; }
+.total-score-metric, .candidate-row-meta { font-variant-numeric: tabular-nums; }
+.total-score-metric { font-weight: 700; }
+.candidate-row-meta { font-size: var(--text-xs); }
+.recommendation-item { text-align: left; white-space: normal; }
+.template-preview { padding: var(--space-3); background: var(--info-bg); border-radius: var(--radius-sm); }
+#confirm-dialog { max-width: min(420px, 94vw); }
+#template-error { position: sticky; bottom: var(--density-row); background: var(--bg-surface); }

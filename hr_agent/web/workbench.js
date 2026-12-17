@@ -164,6 +164,7 @@ function beginPoll(kind, work) {
       } catch (error) {
         if (!current()) return;
         if (error.status === 404 && fallback) {
+          poll.usedFallback = true;
           path = fallback;
           fallback = null;
         } else if (error.status === 401 || error.status === 404) {
@@ -178,7 +179,7 @@ function beginPoll(kind, work) {
       if (!result || !terminal(result, poll)) return poll.schedule();
       poll.schedule = null;
       try {
-        await finish(result, current);
+        await finish(result, current, poll.usedFallback);
       } catch (error) {
         if (current()) notice(error.message, true);
       } finally {
@@ -252,6 +253,15 @@ onSubmit(byId("reason-form"), async (data) => {
   }
 });
 
+function updateIntro(connected, hasJobs) {
+  const empty = connected && !hasJobs;
+  byId("intro-title").textContent = empty ? "创建你的第一个招聘岗位" : "招聘工作台";
+  byId("intro-copy").textContent = !connected ? "请先连接工作台。" : empty
+    ? "填写岗位描述和筛选规则，保存草稿后即可发布。" : "选择岗位，查看候选人、评估证据和人工决定。";
+  byId("intro-new-job").hidden = !empty;
+}
+byId("intro-new-job").addEventListener("click", () => openJobDialog());
+
 async function loadJobs(connection, initial) {
   const list = byId("jobs");
   list.setAttribute("aria-busy", "true");
@@ -264,8 +274,9 @@ async function loadJobs(connection, initial) {
       if (job?.id === item.id) button.setAttribute("aria-current", "true");
       return button;
     }));
+    updateIntro(true, result.items.length > 0);
     if (!result.items.length) {
-      list.append(emptyCard("还没有岗位。", "点击右上角「新建」创建首个招聘岗位。"));
+      list.append(emptyCard("还没有岗位。", "点击上方「新建」创建首个招聘岗位。"));
     }
   } finally {
     if (connection === session) list.setAttribute("aria-busy", "false");
@@ -278,7 +289,7 @@ async function selectJob(connection, id) {
   const details = await request(connection, connection.root + "/jobs/" + id);
   if (connection !== session || stamp !== jobLoad) return;
   const changingJob = job?.id !== id;
-  const work = { ...details, session: connection, auditLoad: 0 };
+  const work = { ...details, session: connection, auditLoad: 0, candidateMetrics: new Map() };
   job = work;
   candidate = null;
   ++candidateLoad;
@@ -321,11 +332,40 @@ function updateFilters(values) {
   history.replaceState(null, "", url);
 }
 
+function updateCandidateRow(button, item, work) {
+  const active = item.status === "active";
+  const detail = active ? routeNames[item.activeRoute] || "资料待评估" : statuses[item.status];
+  const tone = item.status === "withdrawn" ? "danger" : item.status === "decided" ? "success" :
+    item.activeRoute === "hr_review" ? "info" : "warning";
+  button.replaceChildren(item.displayName || "候选人 " + item.candidateId, " ", pill(detail, tone));
+  if (active && item.decision === "hold") button.append(pill("暂缓", "warning"));
+  const meta = node("span", undefined, "candidate-row-meta");
+  button.append(meta);
+  renderMetrics(meta, work.candidateMetrics.get(item.id));
+}
+
+function renderMetrics(meta, metrics) {
+  meta.replaceChildren();
+  if (metrics?.score != null) meta.append(node("span", metrics.score.toFixed(1) + " 分", "badge"));
+  if (metrics?.flags) meta.append(pill("硬条件待核实 " + metrics.flags, "warning"));
+  meta.hidden = !meta.childElementCount;
+}
+
+function syncCandidateSelection(id, item = null) {
+  for (const button of byId("candidate-list").querySelectorAll("[data-application-id]")) {
+    if (button.dataset.applicationId === id) {
+      button.setAttribute("aria-current", "true");
+      if (item) updateCandidateRow(button, item, job);
+    } else button.removeAttribute("aria-current");
+  }
+}
+
 async function loadCandidates(work, cursor) {
   const stamp = ++queueLoad;
   const list = byId("candidate-list");
   list.setAttribute("aria-busy", "true");
-  if (!cursor) list.replaceChildren(skeletonStack(3));
+  if (!cursor && !list.querySelector("[data-application-id]")) list.replaceChildren(skeletonStack(3));
+  else list.classList.add("is-refreshing");
   try {
     const params = new URLSearchParams();
     if (selection.route) params.set("route", selection.route);
@@ -335,10 +375,9 @@ async function loadCandidates(work, cursor) {
     if (work !== job || stamp !== queueLoad) return;
     if (!cursor) list.replaceChildren();
     for (const item of result.items) {
-      const detail = item.status === "active" ? routeNames[item.activeRoute] || "资料待评估" : statuses[item.status];
-      const button = action(item.displayName || "候选人 " + item.candidateId, () => selectCandidate(work, item.id));
-      button.append(" ", pill(detail, item.status === "withdrawn" ? "danger" : item.status === "decided" ? "success" :
-        item.activeRoute === "hr_review" ? "info" : "warning"));
+      const button = action("", () => selectCandidate(work, item.id, null, { scrollToDetail: true }));
+      button.dataset.applicationId = item.id;
+      updateCandidateRow(button, item, work);
       if (candidate?.item.id === item.id) button.setAttribute("aria-current", "true");
       list.append(button);
     }
@@ -357,7 +396,10 @@ async function loadCandidates(work, cursor) {
     byId("more-candidates").hidden = !queueCursor;
     if (!cursor) await loadRouteCounts(work, stamp);
   } finally {
-    if (work === job && stamp === queueLoad) list.setAttribute("aria-busy", "false");
+    if (work === job && stamp === queueLoad) {
+      list.classList.remove("is-refreshing");
+      list.setAttribute("aria-busy", "false");
+    }
   }
 }
 
@@ -375,7 +417,9 @@ async function loadRouteCounts(work, stamp) {
   });
 }
 
-async function selectCandidate(work, id, preferredRun = null) {
+async function selectCandidate(work, id, preferredRun = null, { refreshList = false, scrollToDetail = false } = {}) {
+  syncCandidateSelection(id);
+  clearDecisionError();
   if (candidate?.item.id !== id) stopPoll("评估");
   const stamp = ++candidateLoad;
   const previous = candidate?.item.id === id ? candidate : null;
@@ -408,6 +452,7 @@ async function selectCandidate(work, id, preferredRun = null) {
     panel.hidden = false;
     const active = item.status === "active";
     byId("candidate-name").textContent = item.displayName || "候选人 " + item.candidateId;
+    byId("candidate-contact").textContent = item.contactEmail || item.resumeEmail || "";
     byId("candidate-id").textContent = "候选人 ID " + item.candidateId;
     byId("candidate-route").replaceChildren(pill(active ? routeNames[item.activeRoute] || "资料待评估" : statuses[item.status],
       item.status === "withdrawn" ? "danger" : item.status === "decided" ? "success" : active && item.activeRoute !== "hr_review" ? "warning" : "info"));
@@ -421,18 +466,49 @@ async function selectCandidate(work, id, preferredRun = null) {
     if (runId && !history.items.some((run) => run.runId === runId)) evalOptions.append(option("评估 " + runId, runId));
     evalOptions.value = runId || "";
     byId("evaluation-history").hidden = !runId;
+    syncCandidateSelection(item.id, item);
     renderEvaluation(state);
     renderRouting(state);
     renderVerification(state);
-    await Promise.all([loadCandidates(work), loadMail(state)]);
+    if (scrollToDetail && matchMedia("(max-width: 1024px)").matches) {
+      panel.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+      byId("candidate-name").focus({ preventScroll: true });
+    }
+    if (refreshList) await Promise.all([loadCandidates(work), loadMail(state)]);
+    else await loadMail(state);
   } finally {
     if (work === job && stamp === candidateLoad) panel.setAttribute("aria-busy", "false");
   }
 }
 
 async function refreshCandidate(state, runId = state.evaluation?.runId) {
-  if (state === candidate) await selectCandidate(state.work, state.item.id, runId);
+  if (state === candidate) await selectCandidate(state.work, state.item.id, runId, { refreshList: true });
   if (state.work === job) await loadOpenAudit(state.work);
+}
+
+function computeWeightedScore({ work, evaluation, item }) {
+  if (evaluation.jobVersion !== work.details?.version) return null;
+  const review = item.reviews.find((entry) => entry.runId === evaluation.runId && entry.decision !== "reject");
+  const revisions = new Map(review?.scoreRevisions.map((entry) => [entry.scoreId, entry.revisedScore]));
+  const weights = new Map(work.details.dimensions.map((dimension) => [dimension.id, dimension.weight]));
+  let covered = 0;
+  let total = 0;
+  for (const dimension of evaluation.dimensions) {
+    const weight = weights.get(dimension.id);
+    const score = revisions.get(dimension.scoreId) ?? dimension.score;
+    if (weight > 0 && score != null) {
+      covered += weight;
+      total += score * weight;
+    }
+  }
+  return covered ? Number((total / covered).toFixed(4)) : null;
+}
+
+function updateCandidateRowMetrics(work, id, metrics) {
+  work.candidateMetrics.set(id, metrics);
+  for (const button of byId("candidate-list").querySelectorAll("[data-application-id]")) {
+    if (button.dataset.applicationId === id) renderMetrics(button.querySelector(".candidate-row-meta"), metrics);
+  }
 }
 
 function renderEvaluation(state) {
@@ -469,6 +545,11 @@ function renderEvaluation(state) {
   summary.append(node("p", scored.length + "/" + evaluation.dimensions.length + " 维度有据", "coverage-metric"));
   if (evaluation.evaluatorVersion) summary.append(node("span", "评估器版本 · " + evaluation.evaluatorVersion, "badge"));
   const hardFlags = evaluation.requirements.filter((item) => item.kind === "required" && ["unmet", "conflict"].includes(item.result));
+  const score = computeWeightedScore(state);
+  if (score != null) summary.prepend(node("span", "综合得分 " + score.toFixed(1), "total-score-metric"));
+  if (evaluation.runId === state.item.currentRunId) {
+    updateCandidateRowMetrics(state.work, state.item.id, { score, flags: hardFlags.length });
+  }
   if (hardFlags.length) summary.append(pill("硬性条件需复核 · " + hardFlags.map((item) => item.description).join("、"), "danger"));
   const columns = node("div", undefined, "assessment-columns");
   const requirements = node("section", undefined, "assessment-column");
@@ -577,7 +658,12 @@ function closeEvidence(restore = true) {
 byId("close-evidence").addEventListener("click", () => closeEvidence());
 byId("drawer-backdrop").addEventListener("click", () => closeEvidence());
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !byId("evidence-drawer").hidden && !document.querySelector("dialog[open]")) closeEvidence();
+  if (event.key !== "Escape" || document.querySelector("dialog[open]")) return;
+  if (!byId("evidence-drawer").hidden) return closeEvidence();
+  for (const menu of document.querySelectorAll(".action-menu[open]")) {
+    menu.open = false;
+    menu.querySelector("summary").focus();
+  }
 });
 
 async function revealEvidence(state, id, trigger, highlightTerms = []) {
@@ -779,7 +865,7 @@ function draftForm(state, path, previous) {
   recipient.name = "recipient";
   recipient.maxLength = 254;
   recipient.required = true;
-  recipient.value = previous?.recipient ?? state.item.contactEmail ?? "";
+  recipient.value = previous?.recipient ?? state.item.contactEmail ?? state.item.resumeEmail ?? "";
   body.id = "draft-body-" + uid;
   body.name = "body";
   body.required = true;
@@ -791,6 +877,9 @@ function draftForm(state, path, previous) {
     const label = node("label", text);
     label.htmlFor = input.id;
     group.append(label, input);
+    if (input === recipient && !previous && !state.item.contactEmail && state.item.resumeEmail) {
+      group.append(node("p", "已从简历解析结果预填，发信前请核对。", "field-hint"));
+    }
     form.append(group);
   }
   const submit = node("button", previous ? "保存修订草稿" : "保存首次联系草稿");
@@ -976,6 +1065,7 @@ function resetWorkbench() {
   job = candidate = null;
   ++jobLoad;
   ++candidateLoad;
+  updateIntro(false, false);
   byId("intro").hidden = false;
   byId("job-workspace").hidden = true;
   byId("new-job").disabled = true;
@@ -1012,20 +1102,21 @@ function addEditorRow(kind, existing = null, prefix = "") {
     control("description").value = existing?.description || "";
     control("accept").value = existing?.accept?.join("\n") || "";
     control("reject").value = existing?.reject?.join("\n") || "";
-    control("matchMode").value = existing?.matchMode || "exact";
+    control("matchMode").value = existing ? (existing.matchMode || "exact") : "token";
     if (existing) {
       row.dataset.existing = "yes";
       row.dataset.fields = JSON.stringify(existing.fields || []);
       row.dataset.keyEvidence = existing.keyEvidence ? "yes" : "no";
     }
   } else {
-    control("name").value = existing?.name || "项目能力";
-    control("rubric").value = existing?.rubric || defaultRubric;
-    control("weight").value = existing?.weight ?? 1;
+    control("name").value = existing ? existing.name ?? "" : "项目能力";
+    control("rubric").value = existing ? existing.rubric ?? "" : defaultRubric;
+    const weight = existing ? existing.weight : 1;
+    control("weight").value = weight == null ? "" : Number((weight * 100).toFixed(2));
   }
   row.querySelector("[data-remove]").addEventListener("click", () => {
     row.remove();
-    if (!prefix) editor.dirty = true;
+    if (!prefix) editor.rulesDirty = editor.dirty = true;
     updateWeight(prefix);
   });
   byId(prefix + (kind === "hard" ? "hard-rules" : "job-dimensions")).append(row);
@@ -1037,10 +1128,24 @@ function weightTotal(prefix) {
     .reduce((sum, field) => sum + Number(field.value), 0);
 }
 
+function balancedWeights(total) {
+  return Math.abs(total - 100) <= 0.01 + 1e-10;
+}
+
+function equalizeWeights(prefix) {
+  const fields = byId(prefix + "job-dimensions").querySelectorAll('[data-field="weight"]');
+  const share = Math.round(10000 / fields.length);
+  fields.forEach((field, index) => {
+    field.value = (index === fields.length - 1 ? 10000 - share * index : share) / 100;
+  });
+  if (!prefix) editor.rulesDirty = editor.dirty = true;
+  updateWeight(prefix);
+}
+
 function updateWeight(prefix = "") {
   const total = weightTotal(prefix);
-  const balanced = Math.abs(total - 1) <= 0.000001;
-  byId(prefix + "weight-total").textContent = "权重合计 " + Number((total * 100).toFixed(2)) + "%（须达到 100%）";
+  const balanced = balancedWeights(total);
+  byId(prefix + "weight-total").textContent = "权重合计 " + Number(total.toFixed(2)) + "%（须达到 100%）";
   if (!prefix) byId("save-job").disabled = !balanced;
   byId(prefix + "weight-error").hidden = balanced;
 }
@@ -1049,6 +1154,7 @@ const templateSelect = byId("job-template");
 const templateStatus = byId("template-status");
 
 function fillRules(details) {
+  editor.rulesDirty = false;
   const form = byId("job-form");
   byId("hard-rules").replaceChildren();
   byId("job-dimensions").replaceChildren();
@@ -1085,8 +1191,11 @@ function renderTemplate(state, item) {
             "/deactivations", { expectedVersion: item.version, reason });
         } catch (error) {
           button.disabled = false;
-          if (error.status === 409) throw Error("模板已更新或停用，请刷新模板后重试。");
-          if ([403, 404].includes(error.status)) throw Error("模板不存在或无权停用，请刷新模板后重试。");
+          if ([409, 403, 404].includes(error.status) && editor === state && session === state.connection) {
+            const message = error.status === 409 ? "模板已更新或停用。" : "模板不存在或无权停用。";
+            await loadTemplates(state);
+            throw Error(message + "已尝试自动刷新模板，请核对后重试。");
+          }
           throw error;
         }
         if (editor !== state || session !== state.connection) return;
@@ -1115,6 +1224,28 @@ templateDialog.addEventListener("close", () => {
 });
 
 function openTemplate(copy) {
+  const preview = byId("template-preview");
+  preview.hidden = !copy;
+  preview.replaceChildren();
+  byId("template-name").removeAttribute("aria-invalid");
+  if (copy) {
+    const error = byId("job-error");
+    error.hidden = true;
+    try {
+      const { requirements, dimensions } = readRules(new FormData(byId("job-form")),
+        editor.templates.get(templateSelect.value) || editor.work?.details);
+      const names = (kind) => requirements.filter((item) => item.kind === kind).map((item) => item.description);
+      const hard = names("required");
+      preview.append(node("p", "硬性条件 " + hard.length + " 项 " + hard.join("、")),
+        node("p", "软性条件 " + names("preferred").length + " 项 · 加分条件 " + names("bonus").length + " 项"),
+        node("p", dimensions.map((item) => item.name + " " + Number((item.weight * 100).toFixed(2)) + "%").join("、")));
+    } catch (problem) {
+      error.textContent = problem.message;
+      error.hidden = false;
+      error.scrollIntoView({ block: "nearest" });
+      return;
+    }
+  }
   byId("template-error").before(templateRules);
   templateForm.reset();
   templateResult.textContent = "";
@@ -1145,13 +1276,18 @@ onSubmit(templateForm, async (values) => {
   byId("cancel-template").disabled = true;
   try {
     const name = byId("template-name").value.trim();
-    if (!name) throw Error("请填写模板名称。");
+    if (!name) {
+      byId("template-name").setAttribute("aria-invalid", "true");
+      byId("template-name").focus();
+      throw Error("请填写模板名称。");
+    }
     const description = byId("template-description").value.trim();
     const rules = templateRules.hidden
       ? readRules(new FormData(byId("job-form")), state.templates.get(templateSelect.value) || state.work?.details)
       : readRules(values, null, "template-");
     await post(state.connection, state.connection.root + "/job-rule-templates", { name, description, ...rules });
     if (editor !== state || session !== state.connection) return;
+    if (templateRules.hidden) state.rulesDirty = false;
     templateDialog.close();
     templateResult.textContent = "模板已保存。";
     await loadTemplates(state);
@@ -1188,6 +1324,7 @@ async function loadTemplates(state) {
     }
     if (!templates.size) templateList.append(node("p", "还没有规则模板。"));
     if (templates.get(selected)?.active) templateSelect.value = selected;
+    state.previousTemplateId = templateSelect.value;
     templateSelect.disabled = templateSelect.options.length === 1;
     templateStatus.textContent = !templateSelect.disabled ? "" : "暂无可用模板，可继续手动填写。";
   } catch {
@@ -1196,8 +1333,28 @@ async function loadTemplates(state) {
 }
 
 byId("refresh-templates").addEventListener("click", () => loadTemplates(editor));
-templateSelect.addEventListener("change", () => {
-  const template = editor.templates.get(templateSelect.value);
+function openConfirm(title, message, confirmLabel) {
+  const dialog = byId("confirm-dialog");
+  byId("confirm-title").textContent = title;
+  byId("confirm-message").textContent = message;
+  byId("confirm-ok").textContent = confirmLabel;
+  dialog.returnValue = "";
+  dialog.showModal();
+  return new Promise((resolve) => dialog.addEventListener("close", () => resolve(dialog.returnValue === "ok"), { once: true }));
+}
+
+templateSelect.addEventListener("change", async () => {
+  const state = editor;
+  const template = state.templates.get(templateSelect.value);
+  if (template && state.rulesDirty) {
+    const confirmed = await openConfirm("覆盖当前规则？", "套用模板会替换尚未保存的手工规则。", "确认套用");
+    if (editor !== state || !byId("job-dialog").open) return;
+    if (!confirmed) {
+      templateSelect.value = state.previousTemplateId;
+      return;
+    }
+  }
+  state.previousTemplateId = templateSelect.value;
   if (template) fillRules(template);
   editor.dirty = true;
 });
@@ -1214,7 +1371,7 @@ byId("job-dialog").addEventListener("close", () => {
 function openJobDialog(work = null) {
   const form = byId("job-form");
   form.reset();
-  editor = { connection: session, work, dirty: false, saving: false };
+  editor = { connection: session, work, dirty: false, rulesDirty: false, previousTemplateId: "", saving: false };
   const details = work?.details;
   byId("dialog-title").textContent = work ? "新增岗位草稿" : "新建岗位";
   fillRules(details);
@@ -1240,6 +1397,13 @@ function jobPayload(values, prior) {
     salaryRange: min === "" ? null : { min: Number(min), max: Number(max) }, ...rules };
 }
 
+function invalidRule(field, message) {
+  const details = field.closest("details");
+  if (details) details.open = true;
+  field.focus();
+  throw Error(message);
+}
+
 function readRules(values, prior, prefix = "") {
   const read = (row, key) => row.querySelector('[data-field="' + key + '"]').value.trim();
   const requirements = [];
@@ -1248,12 +1412,12 @@ function readRules(values, prior, prefix = "") {
     const accept = lines(read(row, "accept"));
     const reject = lines(read(row, "reject"));
     if (!description && !accept.length && !reject.length) continue;
-    if (!description) throw Error("请填写硬性技能描述。");
+    if (!description) invalidRule(row.querySelector('[data-field="description"]'), "请填写硬性技能描述。");
     if (!accept.length && (row.dataset.existing !== "yes" || reject.length || read(row, "matchMode") !== "exact")) {
       accept.push(description);
     }
     if (accept.length > 20 || reject.length > 20 || [...accept, ...reject].some((item) => item.length > 500)) {
-      throw Error("命中关键词和排除关键词各限 20 项，每项最多 500 字。");
+      invalidRule(row.querySelector('[data-field="accept"]'), "命中关键词和排除关键词各限 20 项，每项最多 500 字。");
     }
     const fields = row.dataset.fields ? JSON.parse(row.dataset.fields) : defaultFields;
     requirements.push({ kind: "required", description, keyEvidence: row.dataset.keyEvidence === "yes",
@@ -1265,11 +1429,22 @@ function readRules(values, prior, prefix = "") {
       requirements.push({ kind, description, keyEvidence: existing?.keyEvidence || false });
     }
   }
-  const dimensions = Array.from(byId(prefix + "job-dimensions").children, (row) =>
-    ({ name: read(row, "name"), weight: Number(read(row, "weight")), rubric: read(row, "rubric") }));
-  if (!dimensions.length) throw Error("请至少添加一项评分维度。");
-  if (dimensions.some((item) => !item.name || !item.rubric)) throw Error("请填写维度名称和评分依据。");
-  if (Math.abs(weightTotal(prefix) - 1) > 0.000001) throw Error("评分维度权重合计须为 100%。");
+  const names = new Set();
+  const rows = byId(prefix + "job-dimensions").children;
+  if (!rows.length) invalidRule(byId(prefix + "add-dimension"), "请至少添加一项评分维度。");
+  const dimensions = Array.from(rows, (row) => {
+    const name = read(row, "name");
+    const rubric = read(row, "rubric");
+    const pct = Number(read(row, "weight"));
+    if (!name || !rubric) invalidRule(row.querySelector(name ? '[data-field="rubric"]' : '[data-field="name"]'),
+      "请填写维度名称和评分依据。");
+    if (names.has(name.toLowerCase())) invalidRule(row.querySelector('[data-field="name"]'), "评分维度名称不能重复。");
+    names.add(name.toLowerCase());
+    const weight = Number((pct / 100).toFixed(6));
+    if (!weight || pct <= 0 || pct > 100) invalidRule(row.querySelector('[data-field="weight"]'), "维度权重须大于 0 且不超过 100%。");
+    return { name, weight, rubric };
+  });
+  if (!balancedWeights(weightTotal(prefix))) invalidRule(rows[0].querySelector('[data-field="weight"]'), "评分维度权重合计须为 100%。");
   return { requirements, dimensions };
 }
 
@@ -1283,15 +1458,25 @@ byId("job-dialog").addEventListener("cancel", (event) => {
   event.preventDefault();
   closeEditor();
 });
-byId("job-form").addEventListener("input", () => {
+byId("template-name").addEventListener("invalid", (event) => {
+  event.target.setAttribute("aria-invalid", "true");
+  byId("template-error").textContent = "请填写模板名称。";
+  byId("template-error").hidden = false;
+});
+byId("template-name").addEventListener("input", (event) => event.target.removeAttribute("aria-invalid"));
+for (const prefix of ["", "template-"]) {
+  byId(prefix + "equalize-weights").addEventListener("click", () => equalizeWeights(prefix));
+}
+byId("job-form").addEventListener("input", (event) => {
+  if (event.target.matches("[data-field], [name=preferred], [name=bonus]")) editor.rulesDirty = true;
   editor.dirty = true;
   updateWeight();
 });
 for (const [id, kind] of [["add-hard-rule", "hard"], ["add-dimension", "dimension"]]) {
   for (const prefix of ["", "template-"]) {
     byId(prefix + id).addEventListener("click", () => {
-      if (!prefix) editor.dirty = true;
-      addEditorRow(kind, kind === "dimension" ? { weight: 0 } : null, prefix).querySelector("input").focus();
+      if (!prefix) editor.rulesDirty = editor.dirty = true;
+      addEditorRow(kind, kind === "dimension" ? {} : null, prefix).querySelector("input").focus();
       updateWeight(prefix);
     });
   }
@@ -1347,6 +1532,35 @@ bindButton("invite", async () => {
   byId("invite-url").select();
   notice("投递链接已生成。", false, "success");
 });
+document.addEventListener("click", (event) => {
+  for (const menu of document.querySelectorAll(".action-menu[open]")) {
+    if (menu.contains(event.target) && !event.target.closest("button, a")) continue;
+    menu.open = false;
+    if (menu.contains(document.activeElement) || document.activeElement === document.body) {
+      menu.querySelector("summary").focus({ preventScroll: true });
+    }
+  }
+});
+
+let copyTimer;
+bindButton("copy-invite", async () => {
+  const input = byId("invite-url");
+  const button = byId("copy-invite");
+  const work = job;
+  try {
+    await navigator.clipboard.writeText(input.value);
+  } catch {
+    if (job !== work) return;
+    input.select();
+    if (!document.execCommand("copy")) throw Error("复制失败，请手动复制投递链接。");
+  }
+  if (job !== work) return;
+  button.textContent = "已复制";
+  notice("投递链接已复制。", false, "success");
+  clearTimeout(copyTimer);
+  copyTimer = setTimeout(() => { button.textContent = "复制链接"; }, 2000);
+});
+
 bindButton("reload", () => candidate ? refreshCandidate(candidate) : loadCandidates(job));
 for (const [key, options] of Object.entries(filters)) {
   for (const [value, label] of Object.entries(options)) {
@@ -1390,10 +1604,37 @@ bindButton("recommend", async () => {
   const report = await request(work.session, batch.statusUrl);
   if (work !== job) return;
   const list = node("ol", undefined, "recommendations-list");
-  for (const item of report.items) list.append(node("li", (item.report.displayName || "候选人 " + item.report.candidateId) +
-    " · " + (item.report.ranking?.score ?? "待验证") + " · " + (item.eligibleNow ? "当前可推进" : "历史推荐")));
+  for (const item of report.items) {
+    const row = node("li");
+    const score = item.report.ranking?.score;
+    const label = (item.report.displayName || "候选人 " + item.report.candidateId) +
+      " · " + (score ?? "待验证") + " · " + (item.eligibleNow ? "当前可推进" : "历史推荐");
+    row.append(action(label, () => selectCandidate(work, item.applicationId, null, { scrollToDetail: true }),
+      "outline recommendation-item"));
+    list.append(row);
+    if (item.eligibleNow) updateCandidateRowMetrics(work, item.applicationId,
+      { ...work.candidateMetrics.get(item.applicationId), score });
+  }
   byId("recommendations").replaceChildren(report.items.length ? list : node("p", "没有符合条件的推荐。", "secondary"));
 });
+function formatImportSummary(result, usedFallback) {
+  const entries = result.items || result.files || [];
+  const parsing = [];
+  const screening = [];
+  const duplicates = entries.filter((file) => ["possible_duplicate", "identity_conflict"].includes(file.errorCode)).length;
+  const failures = entries.filter((file) => file.status === "failed").length;
+  if (duplicates) parsing.push("疑重 " + duplicates + " 份");
+  if (failures) parsing.push("解析失败 " + failures + " 份");
+  for (const [status, label] of [["failed", "失败"], ["paused", "暂停"], ["cancelled", "取消"]]) {
+    const count = entries.filter((file) => file.taskStatus === status).length;
+    if (count) screening.push(label + " " + count + " 份");
+  }
+  let message = "简历处理完成（共 " + entries.length + " 份，" + (parsing.join("、") || "全部解析成功") + "）。";
+  if (screening.length) message += "自动筛选：" + screening.join("、") + "，请点进对应候选人重新发起评估。";
+  if (usedFallback) message += "自动筛选状态暂不可用，请稍后手动刷新。";
+  return { message, tone: parsing.length || screening.length || usedFallback ? "warning" : "success" };
+}
+
 function importFinished(result, poll) {
   if (!result.batchStatus) return ["processed", "failed"].includes(result.status);
   const { batchStatus, summary, items } = result;
@@ -1428,17 +1669,9 @@ onSubmit(byId("upload-form"), async (data) => {
   const watch = beginPoll("简历", work);
   byId("upload-form").reset();
   const batchPath = path + "/" + batch.id;
-  watch(batchPath + "/pipeline-status", importFinished, async (result) => {
-    const entries = result.items || result.files || [];
-    const duplicates = entries.filter((file) => ["possible_duplicate", "identity_conflict"].includes(file.errorCode)).length;
-    const failures = entries.filter((file) => file.status === "failed").length;
-    const failed = entries.filter((file) => file.taskStatus === "failed").length;
-    const paused = entries.filter((file) => file.taskStatus === "paused").length;
-    const cancelled = entries.filter((file) => file.taskStatus === "cancelled").length;
-    const screening = failed || paused || cancelled
-      ? "筛选失败 " + failed + " 份，暂停 " + paused + " 份，取消 " + cancelled + " 份。" : "";
-    notice("简历处理完成，疑重文件 " + duplicates + " 份，失败 " + failures + " 份。" + screening,
-      (result.batchStatus || result.status) === "failed", duplicates || failures || screening ? "warning" : "success");
+  watch(batchPath + "/pipeline-status", importFinished, async (result, current, usedFallback) => {
+    const { message, tone } = formatImportSummary(result, usedFallback);
+    notice(message, (result.batchStatus || result.status) === "failed", tone);
     if (work === job && byId("merge-panel").open) refreshMergeOptions();
     await loadCandidates(work);
   }, batchPath);
@@ -1603,6 +1836,12 @@ onSubmit(reviewForm, async (data) => {
   notice("复核已记录。", false, "success");
 });
 const decisionForm = byId("decision-form");
+function clearDecisionError() {
+  byId("decision-reason-error").hidden = true;
+  byId("decision-reason").setAttribute("aria-invalid", "false");
+}
+byId("decision-reason").addEventListener("input", clearDecisionError);
+decisionForm.addEventListener("reset", clearDecisionError);
 decisionForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (decisionForm.hidden || decisionForm.inert || !event.submitter) return;
@@ -1610,7 +1849,11 @@ decisionForm.addEventListener("submit", async (event) => {
   const decision = event.submitter.value;
   const reason = decisionForm.elements.reason.value.trim() || (decision === "advance" ? advanceReason : "");
   if (!reason) {
-    notice("暂缓考虑或不合适必须填写理由。", true);
+    const error = byId("decision-reason-error");
+    error.hidden = false;
+    error.textContent = "暂缓考虑或不合适必须填写理由。";
+    decisionForm.elements.reason.setAttribute("aria-invalid", "true");
+    notice(error.textContent, true);
     decisionForm.elements.reason.focus();
     return;
   }

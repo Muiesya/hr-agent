@@ -54,8 +54,9 @@
       <p id="status" class="notice" role="status" aria-live="polite">请连接工作台。</p>
       <p id="workflow-error" class="notice" role="alert" data-error hidden></p>
       <section class="intro" id="intro">
-        <h1>招聘工作台</h1>
-        <p>选择岗位，查看候选人、评估证据和人工决定。</p>
+        <h1 id="intro-title">招聘工作台</h1>
+        <p id="intro-copy">请先连接工作台。</p>
+        <button id="intro-new-job" type="button" hidden>创建首个岗位</button>
       </section>
       <section id="job-workspace" hidden>
         <div class="job-heading">
@@ -82,7 +83,10 @@
         </div>
         <div id="invite-row" class="field-group invite-banner" hidden>
           <label for="invite-url">候选人投递链接</label>
-          <input id="invite-url" readonly>
+          <div class="invite-input-row">
+            <input id="invite-url" readonly>
+            <button id="copy-invite" type="button" class="outline btn-sm">复制链接</button>
+          </div>
         </div>
         <div class="queue-layout">
           <section class="surface">
@@ -147,7 +151,8 @@
             <div class="section-title">
               <div>
                 <p id="candidate-route" class="meta"></p>
-                <h2 id="candidate-name"></h2>
+                <h2 id="candidate-name" tabindex="-1"></h2>
+                <span id="candidate-contact" class="secondary"></span>
                 <p id="candidate-id" class="secondary"></p>
               </div>
               <div class="actions">
@@ -184,7 +189,8 @@
                 <h3 id="decision-title">面试决定</h3>
                 <div class="field-group">
                   <label for="decision-reason">理由（推进选填，暂缓或不合适必填）</label>
-                  <textarea id="decision-reason" name="reason" rows="2"></textarea>
+                  <textarea id="decision-reason" name="reason" rows="2" aria-describedby="decision-reason-error"></textarea>
+                  <p id="decision-reason-error" class="field-error" hidden></p>
                 </div>
                 <div class="decision-actions">
                   <button type="submit" value="advance">推进到面试</button>
@@ -356,11 +362,11 @@
         <legend>薪资范围（选填）</legend>
         <div class="field-grid">
           <div class="field-group">
-            <label for="job-form-salary-min">最低薪资</label>
+            <label for="job-form-salary-min">最低薪资（月薪/元）</label>
             <input id="job-form-salary-min" name="salaryMin" type="number" min="0" max="1000000000" step="any">
           </div>
           <div class="field-group">
-            <label for="job-form-salary-max">最高薪资</label>
+            <label for="job-form-salary-max">最高薪资（月薪/元）</label>
             <input id="job-form-salary-max" name="salaryMax" type="number" min="0" max="1000000000" step="any">
           </div>
         </div>
@@ -397,7 +403,10 @@
           </div>
         </div>
         <div id="job-dimensions" class="editor-list"></div>
-        <button id="add-dimension" type="button" class="outline btn-sm">添加评分维度</button>
+        <div class="actions">
+          <button id="equalize-weights" type="button" class="outline btn-sm">平均分配权重</button>
+          <button id="add-dimension" type="button" class="outline btn-sm">添加评分维度</button>
+        </div>
         <output id="weight-total" class="weight-summary" aria-live="polite"></output>
         <p id="weight-error" class="notice" role="alert" data-error hidden>评分维度权重合计须为 100%。</p>
       </fieldset>
@@ -415,6 +424,7 @@
       <label for="template-description">模板说明（选填）</label>
       <textarea id="template-description" rows="2" maxlength="2000"></textarea>
       <div id="template-rules"></div>
+      <div id="template-preview" class="template-preview" hidden></div>
       <p id="template-error" role="alert" class="notice" data-error hidden></p>
       <div class="dialog-footer">
         <button type="button" id="cancel-template" class="outline">取消</button>
@@ -434,6 +444,16 @@
       <div class="dialog-footer">
         <button type="button" id="cancel-reason" class="outline">返回</button>
         <button type="submit" id="confirm-reason">确认操作</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+    <form method="dialog">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-message"></p>
+      <div class="actions">
+        <button id="confirm-cancel" class="outline" value="cancel" autofocus>取消</button>
+        <button id="confirm-ok" value="ok">确认</button>
       </div>
     </form>
   </dialog>
@@ -459,10 +479,11 @@
         <div class="field-group">
           <label data-label-for="matchMode">匹配方式</label>
           <select data-field="matchMode">
-            <option value="exact">完全一致</option>
-            <option value="token">按关键词</option>
-            <option value="context">按语境</option>
+            <option value="token">按关键词（推荐：简历出现该词即命中）</option>
+            <option value="context">按语境（排除否定句，如不熟悉）</option>
+            <option value="exact">完全一致（整段逐字相同）</option>
           </select>
+          <p class="field-hint">默认按关键词匹配，需排除否定表述时选「按语境」。</p>
         </div>
       </details>
       <button type="button" data-remove class="outline btn-sm">移除硬性条件</button>
@@ -474,16 +495,16 @@
       <div class="field-grid">
         <div class="field-group">
           <label data-label-for="name">维度名称</label>
-          <input data-field="name" maxlength="150" required>
+          <input data-field="name" placeholder="例如：系统设计" maxlength="150" required>
         </div>
         <div class="field-group">
-          <label data-label-for="weight">维度权重（0 到 1）</label>
-          <input data-field="weight" type="number" min="0" max="1" step="any" required>
+          <label data-label-for="weight">维度权重（%）</label>
+          <input data-field="weight" type="number" min="0" max="100" step="any" required>
         </div>
       </div>
       <div class="field-group">
         <label data-label-for="rubric">评分依据</label>
-        <textarea data-field="rubric" rows="2" maxlength="2000" required></textarea>
+        <textarea data-field="rubric" placeholder="说明评分依据和可验证的项目表现" rows="2" maxlength="2000" required></textarea>
       </div>
       <button type="button" data-remove class="outline btn-sm">移除评分维度</button>
     </fieldset>

@@ -236,6 +236,96 @@ def test_browser_session_templates_and_logout(prepared_app, mail_app):
 
 
 @pytest.mark.skipif(os.environ.get("HR_AGENT_RUN_BROWSER") != "1", reason="set HR_AGENT_RUN_BROWSER=1")
+def test_browser_template_management(prepared_app, mail_app):
+    from playwright.sync_api import expect, sync_playwright
+
+    _, _, org, token = prepared_app
+    with serve(session_app(mail_app)) as url, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=os.getenv("HR_AGENT_BROWSER_EXECUTABLE"))
+        try:
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            problems, writes = [], []
+            monitor_browser(page, problems)
+            root = f"{url}/api/v1/organizations/{org}/job-rule-templates"
+            page.on("request", lambda r: writes.append(r) if r.method == "POST" and r.url.startswith(root) else None)
+            with page.expect_response(lambda r: r.url.endswith("/auth/session") and r.request.method == "POST") as login:
+                Workbench(page, url).connect(org, token)
+            csrf = login.value.json()["csrfToken"]
+            loc = page.locator
+            loc("#new-job").click()
+            loc("#template-manager summary").click()
+            listing = loc("#template-list")
+            select = loc("#job-template")
+            expect(listing).to_contain_text("还没有规则模板")
+            loc("#new-template").click()
+            save = loc("#create-template")
+            loc("#template-name").fill("   ")
+            save.click()
+            expect(loc("#template-error")).to_contain_text("模板名称")
+            loc("#template-name").fill("研发通用")
+            loc("#template-description").fill("<img src=x>")
+            loc("#template-job-dimensions [data-remove]").click()
+            save.click()
+            expect(loc("#template-error")).to_contain_text("至少")
+            loc("#template-add-dimension").click()
+            weight = loc("#template-job-dimensions [data-field=weight]")
+            weight.fill("0.5")
+            save.click()
+            expect(loc("#template-error")).to_contain_text("100%")
+            assert not writes
+            weight.fill("1")
+            assert_no_horizontal_overflow(page)
+            with page.expect_response(root) as created:
+                save.click()
+            assert created.value.status == 201
+            expect(listing).to_contain_text("研发通用")
+            expect(listing).to_contain_text("<img src=x>")
+            expect(listing.locator("img")).to_have_count(0)
+            expect(select).to_contain_text("研发通用")
+            loc("#hard-rules [data-field=description]").fill("SQL")
+            loc("#job-dimensions [data-field=name]").fill("数据设计")
+            loc("#save-as-template").click()
+            loc("#template-name").fill("数据岗位")
+            with page.expect_response(root) as copied:
+                save.click()
+            assert copied.value.status == 201
+            body = copied.value.json()
+            assert body["requirements"][0]["description"] == "SQL"
+            assert body["dimensions"][0]["name"] == "数据设计"
+            expect(select).to_contain_text("数据岗位")
+            select.select_option(body["id"])
+            card = listing.locator("article").filter(has_text="数据岗位")
+            expect(card).to_contain_text("第 1 版")
+            card.locator("button").click()
+            loc("#reason-input").fill("  ")
+            loc("#confirm-reason").click()
+            expect(loc("#reason-error")).to_contain_text("理由")
+            assert len(writes) == 2
+            retire = root + "/" + body["id"] + "/deactivations"
+            page.route(retire, lambda route: route.fulfill(status=409, json={"error": {"code": "stale_version"}}),
+                       times=1)
+            loc("#reason-input").fill("岗位调整")
+            loc("#confirm-reason").click()
+            expect(loc("#reason-error")).to_contain_text("刷新模板")
+            assert problems == ["409 " + retire]
+            problems.clear()
+            loc("#confirm-reason").click()
+            expect(card).to_contain_text("已停用 · 第 2 版")
+            expect(card.locator("button")).to_have_count(0)
+            expect(select).not_to_contain_text("数据岗位")
+            expect(select).to_have_value("")
+            assert writes[-1].post_data_json == {"expectedVersion": 1, "reason": "岗位调整"}
+            assert len(writes) == 4
+            for request in writes:
+                assert request.headers["x-csrf-token"] == csrf and request.headers["idempotency-key"]
+                assert "hr_agent_session=" in request.all_headers()["cookie"]
+            assert_no_horizontal_overflow(page)
+            assert not problems
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(os.environ.get("HR_AGENT_RUN_BROWSER") != "1", reason="set HR_AGENT_RUN_BROWSER=1")
 def test_browser_cookie_tenant_switch_and_expiry(prepared_app, mail_app):
     import psycopg
     from playwright.sync_api import expect, sync_playwright
@@ -263,6 +353,12 @@ def test_browser_cookie_tenant_switch_and_expiry(prepared_app, mail_app):
                                      headers={"X-CSRF-Token": csrf, "Idempotency-Key": "first"}).ok
             page.locator("#new-job").click()
             expect(page.locator("#job-template")).to_contain_text("第一组织")
+            expect(page.locator("#template-list")).to_contain_text("第一组织")
+            delayed = []
+            page.route("**/job-rule-templates?*", lambda route: delayed.append(route), times=1)
+            with page.expect_request("**/job-rule-templates?*"):
+                page.locator("#refresh-templates").click()
+            expect(page.locator("#template-list")).to_be_empty()
             page.locator("#close-dialog").click()
             page.locator("#connection summary").click()
             page.locator("#connect-org").fill(str(other))
@@ -273,6 +369,9 @@ def test_browser_cookie_tenant_switch_and_expiry(prepared_app, mail_app):
             assert str(current["orgId"]) == str(other) and current["csrfToken"] != csrf
             page.locator("#new-job").click()
             expect(page.locator("#template-status")).to_contain_text("暂无可用模板")
+            with page.expect_response(f"**/organizations/{org}/job-rule-templates?*"):
+                delayed[0].fulfill(json={"items": [{**rule, "id": "99", "active": True, "version": 1}]})
+            expect(page.locator("#template-list")).to_contain_text("还没有规则模板")
             expect(page.locator("#job-template")).not_to_contain_text("第一组织")
             assert page.request.post(url + "/api/v1/auth/logout",
                                      headers={"X-CSRF-Token": current["csrfToken"]}).ok

@@ -370,7 +370,14 @@
         <label for="job-template">套用模板（替换当前条件和评分维度）</label>
         <select id="job-template"></select>
         <button type="button" class="outline btn-sm" id="refresh-templates">刷新模板</button>
+        <button type="button" class="outline btn-sm" id="save-as-template">另存为规则模板</button>
         <p id="template-status" aria-live="polite"></p>
+        <p id="template-result" aria-live="polite"></p>
+        <details id="template-manager">
+          <summary>规则模板管理</summary>
+          <button type="button" id="new-template">新建规则模板</button>
+          <div id="template-list" class="editor-list"></div>
+        </details>
       </fieldset>
       <fieldset>
         <legend>硬性条件（选填）</legend>
@@ -397,6 +404,21 @@
       <p id="job-error" class="notice" role="alert" data-error hidden></p>
       <div class="dialog-footer">
         <button id="save-job" type="submit">保存草稿</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="template-dialog" aria-labelledby="template-title">
+    <form id="template-form">
+      <h2 id="template-title"></h2>
+      <label for="template-name">模板名称</label>
+      <input id="template-name" maxlength="160" required>
+      <label for="template-description">模板说明（选填）</label>
+      <textarea id="template-description" rows="2" maxlength="2000"></textarea>
+      <div id="template-rules"></div>
+      <p id="template-error" role="alert" class="notice" data-error hidden></p>
+      <div class="dialog-footer">
+        <button type="button" id="cancel-template" class="outline">取消</button>
+        <button type="submit" id="create-template">保存模板</button>
       </div>
     </form>
   </dialog>

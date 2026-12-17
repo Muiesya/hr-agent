@@ -997,7 +997,7 @@ async function enterWorkbench({ orgId, token, csrfToken }) {
   notice("工作台已连接。", false, "success");
 }
 
-function addEditorRow(kind, existing = null) {
+function addEditorRow(kind, existing = null, prefix = "") {
   const uid = ++fieldUid;
   const template = byId(kind === "hard" ? "hard-rule-template" : "dimension-template");
   const row = template.content.firstElementChild.cloneNode(true);
@@ -1025,24 +1025,24 @@ function addEditorRow(kind, existing = null) {
   }
   row.querySelector("[data-remove]").addEventListener("click", () => {
     row.remove();
-    editor.dirty = true;
-    updateWeight();
+    if (!prefix) editor.dirty = true;
+    updateWeight(prefix);
   });
-  byId(kind === "hard" ? "hard-rules" : "job-dimensions").append(row);
+  byId(prefix + (kind === "hard" ? "hard-rules" : "job-dimensions")).append(row);
   return row;
 }
 
-function weightTotal() {
-  return Array.from(byId("job-dimensions").querySelectorAll('[data-field="weight"]'))
+function weightTotal(prefix) {
+  return Array.from(byId(prefix + "job-dimensions").querySelectorAll('[data-field="weight"]'))
     .reduce((sum, field) => sum + Number(field.value), 0);
 }
 
-function updateWeight() {
-  const total = weightTotal();
+function updateWeight(prefix = "") {
+  const total = weightTotal(prefix);
   const balanced = Math.abs(total - 1) <= 0.000001;
-  byId("weight-total").textContent = "权重合计 " + Number((total * 100).toFixed(2)) + "%（须达到 100%）";
-  byId("save-job").disabled = !balanced;
-  byId("weight-error").hidden = balanced;
+  byId(prefix + "weight-total").textContent = "权重合计 " + Number((total * 100).toFixed(2)) + "%（须达到 100%）";
+  if (!prefix) byId("save-job").disabled = !balanced;
+  byId(prefix + "weight-error").hidden = balanced;
 }
 
 const templateSelect = byId("job-template");
@@ -1062,15 +1062,119 @@ function fillRules(details) {
   updateWeight();
 }
 
+const templateList = byId("template-list");
+const templateResult = byId("template-result");
+const templateDialog = byId("template-dialog");
+const templateForm = byId("template-form");
+
+function renderTemplate(state, item) {
+  const card = node("article", undefined, "assessment");
+  card.append(node("strong", item.name), node("p", item.description),
+    node("p", (item.active ? "可用" : "已停用") + " · 第 " + item.version + " 版 · " +
+      item.requirements.length + " 项条件 · " + item.dimensions.length + " 个维度"));
+  if (item.active) {
+    const button = node("button", "停用", "outline btn-sm");
+    button.type = "button";
+    button.addEventListener("click", () => {
+      templateResult.textContent = "";
+      openReason("停用模板「" + item.name + "」", async (reason) => {
+        if (editor !== state || session !== state.connection || button.disabled) return;
+        button.disabled = true;
+        try {
+          await post(state.connection, state.connection.root + "/job-rule-templates/" + item.id +
+            "/deactivations", { expectedVersion: item.version, reason });
+        } catch (error) {
+          button.disabled = false;
+          if (error.status === 409) throw Error("模板已更新或停用，请刷新模板后重试。");
+          if ([403, 404].includes(error.status)) throw Error("模板不存在或无权停用，请刷新模板后重试。");
+          throw error;
+        }
+        if (editor !== state || session !== state.connection) return;
+        templateResult.textContent = "模板已停用。";
+        await loadTemplates(state);
+      }, "停用后无法再套用此模板，已建岗位不受影响。", true);
+    });
+    card.append(button);
+  }
+  templateList.append(card);
+}
+
+// Clone the empty job controls once, before any job or template data is loaded.
+const templateRules = byId("template-rules");
+for (const id of ["hard-rules", "job-dimensions"]) {
+  const group = byId(id).closest("fieldset").cloneNode(true);
+  for (const field of group.querySelectorAll("[id]")) field.id = "template-" + field.id;
+  for (const label of group.querySelectorAll("label[for]")) label.htmlFor = "template-" + label.htmlFor;
+  templateRules.append(group);
+}
+
+templateDialog.addEventListener("close", () => {
+  if (templateDialog.open) return;
+  templateForm.reset();
+  templateRules.remove();
+});
+
+function openTemplate(copy) {
+  byId("template-error").before(templateRules);
+  templateForm.reset();
+  templateResult.textContent = "";
+  byId("template-error").hidden = true;
+  byId("template-title").textContent = copy ? "另存为规则模板" : "新建规则模板";
+  templateRules.hidden = copy;
+  byId("template-hard-rules").replaceChildren();
+  byId("template-job-dimensions").replaceChildren();
+  if (!copy) {
+    addEditorRow("hard", null, "template-");
+    addEditorRow("dimension", null, "template-");
+    updateWeight("template-");
+  }
+  templateDialog.showModal();
+}
+
+byId("new-template").addEventListener("click", () => openTemplate(false));
+byId("save-as-template").addEventListener("click", () => openTemplate(true));
+byId("cancel-template").addEventListener("click", () => templateDialog.close());
+templateDialog.addEventListener("cancel", (event) => {
+  if (byId("create-template").disabled) event.preventDefault();
+});
+templateForm.addEventListener("input", () => updateWeight("template-"));
+onSubmit(templateForm, async (values) => {
+  const state = editor;
+  const errorNotice = byId("template-error");
+  errorNotice.hidden = true;
+  byId("cancel-template").disabled = true;
+  try {
+    const name = byId("template-name").value.trim();
+    if (!name) throw Error("请填写模板名称。");
+    const description = byId("template-description").value.trim();
+    const rules = templateRules.hidden
+      ? readRules(new FormData(byId("job-form")), state.templates.get(templateSelect.value) || state.work?.details)
+      : readRules(values, null, "template-");
+    await post(state.connection, state.connection.root + "/job-rule-templates", { name, description, ...rules });
+    if (editor !== state || session !== state.connection) return;
+    templateDialog.close();
+    templateResult.textContent = "模板已保存。";
+    await loadTemplates(state);
+  } catch (error) {
+    if (editor !== state || session !== state.connection) return;
+    errorNotice.textContent = [400, 422].includes(error.status) ? "请检查模板名称、条件和评分维度后重试。" : error.message;
+    errorNotice.hidden = false;
+  } finally {
+    byId("cancel-template").disabled = false;
+  }
+});
+
 async function loadTemplates(state) {
   const templates = new Map();
+  const selected = templateSelect.value;
   state.templates = templates;
+  templateList.replaceChildren();
   templateSelect.replaceChildren(new Option("手动填写", ""));
   templateSelect.disabled = true;
   templateStatus.textContent = "正在加载模板…";
   const current = () => editor === state && state.connection === session && state.templates === templates;
   try {
-    const query = new URLSearchParams({ active: "true", limit: "100" });
+    const query = new URLSearchParams({ limit: "100" });
     while (current()) {
       const page = await request(state.connection, state.connection.root + "/job-rule-templates?" + query);
       if (!current()) return;
@@ -1078,9 +1182,14 @@ async function loadTemplates(state) {
       if (!page.nextCursor) break;
       query.set("cursor", page.nextCursor);
     }
-    for (const item of templates.values()) templateSelect.add(new Option(item.name, item.id));
-    templateSelect.disabled = !templates.size;
-    templateStatus.textContent = templates.size ? "" : "暂无可用模板，可继续手动填写。";
+    for (const item of templates.values()) {
+      if (item.active) templateSelect.add(new Option(item.name, item.id));
+      renderTemplate(state, item);
+    }
+    if (!templates.size) templateList.append(node("p", "还没有规则模板。"));
+    if (templates.get(selected)?.active) templateSelect.value = selected;
+    templateSelect.disabled = templateSelect.options.length === 1;
+    templateStatus.textContent = !templateSelect.disabled ? "" : "暂无可用模板，可继续手动填写。";
   } catch {
     if (current()) templateStatus.textContent = "模板加载失败，请刷新模板重试，或继续手动填写。";
   }
@@ -1095,6 +1204,9 @@ templateSelect.addEventListener("change", () => {
 byId("job-dialog").addEventListener("close", () => {
   if (byId("job-dialog").open) return;
   editor = null;
+  templateList.replaceChildren();
+  byId("template-manager").open = false;
+  templateResult.textContent = "";
   templateSelect.replaceChildren();
   templateStatus.textContent = "";
 });
@@ -1123,9 +1235,15 @@ function jobPayload(values, prior) {
   const min = values.get("salaryMin");
   const max = values.get("salaryMax");
   if ((min === "") !== (max === "") || (min !== "" && +min > +max)) throw Error("请填写完整、顺序正确的薪资范围。");
+  const rules = readRules(values, prior);
+  return { title: values.get("title"), jd: values.get("jd"), openings: Number(values.get("openings")),
+    salaryRange: min === "" ? null : { min: Number(min), max: Number(max) }, ...rules };
+}
+
+function readRules(values, prior, prefix = "") {
   const read = (row, key) => row.querySelector('[data-field="' + key + '"]').value.trim();
   const requirements = [];
-  for (const row of byId("hard-rules").children) {
+  for (const row of byId(prefix + "hard-rules").children) {
     const description = read(row, "description");
     const accept = lines(read(row, "accept"));
     const reject = lines(read(row, "reject"));
@@ -1147,11 +1265,12 @@ function jobPayload(values, prior) {
       requirements.push({ kind, description, keyEvidence: existing?.keyEvidence || false });
     }
   }
-  const dimensions = Array.from(byId("job-dimensions").children, (row) =>
+  const dimensions = Array.from(byId(prefix + "job-dimensions").children, (row) =>
     ({ name: read(row, "name"), weight: Number(read(row, "weight")), rubric: read(row, "rubric") }));
-  if (Math.abs(weightTotal() - 1) > 0.000001) throw Error("评分维度权重合计须为 100%。");
-  return { title: values.get("title"), jd: values.get("jd"), openings: Number(values.get("openings")),
-    salaryRange: min === "" ? null : { min: Number(min), max: Number(max) }, requirements, dimensions };
+  if (!dimensions.length) throw Error("请至少添加一项评分维度。");
+  if (dimensions.some((item) => !item.name || !item.rubric)) throw Error("请填写维度名称和评分依据。");
+  if (Math.abs(weightTotal(prefix) - 1) > 0.000001) throw Error("评分维度权重合计须为 100%。");
+  return { requirements, dimensions };
 }
 
 byId("new-job").addEventListener("click", () => openJobDialog());
@@ -1169,12 +1288,15 @@ byId("job-form").addEventListener("input", () => {
   updateWeight();
 });
 for (const [id, kind] of [["add-hard-rule", "hard"], ["add-dimension", "dimension"]]) {
-  byId(id).addEventListener("click", () => {
-    editor.dirty = true;
-    addEditorRow(kind, kind === "dimension" ? { weight: 0 } : null).querySelector("input").focus();
-    updateWeight();
-  });
+  for (const prefix of ["", "template-"]) {
+    byId(prefix + id).addEventListener("click", () => {
+      if (!prefix) editor.dirty = true;
+      addEditorRow(kind, kind === "dimension" ? { weight: 0 } : null, prefix).querySelector("input").focus();
+      updateWeight(prefix);
+    });
+  }
 }
+templateRules.remove();
 onSubmit(byId("job-form"), async (values) => {
   const { connection, work } = editor;
   const errorNotice = byId("job-error");

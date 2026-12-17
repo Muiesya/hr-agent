@@ -2269,7 +2269,6 @@ dialog::backdrop {
 .recommendation-item { text-align: left; white-space: normal; }
 .template-preview { padding: var(--space-3); background: var(--info-bg); border-radius: var(--radius-sm); }
 #confirm-dialog { max-width: min(420px, 94vw); }
-#template-error { position: sticky; bottom: var(--density-row); background: var(--bg-surface); }
 
 .masthead-right, .job-list button { display: flex; align-items: center; gap: var(--space-2); }
 .job-list button { justify-content: space-between; }
@@ -2284,7 +2283,7 @@ dialog::backdrop {
 .job-nav-status[data-status="closed"] { background: var(--danger-bg); color: var(--danger-text); }
 .action-menu-danger { border-top: 1px solid var(--danger-border); }
 .action-menu-item > button.danger { color: var(--danger-text); }
-.action-menu-item > button.danger:hover { background: var(--danger-bg); }
+.action-menu-item > button.danger:hover:not(:disabled) { color: var(--danger-text); background: var(--danger-bg); }
 .eval-footnote { margin: 0; font-size: var(--text-xs); color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .template-manager-actions { margin-bottom: var(--space-3); }
 fieldset > button, .editor-row > button, .assessment > button, .workbench-detail > button { justify-self: start; }

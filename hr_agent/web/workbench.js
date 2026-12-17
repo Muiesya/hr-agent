@@ -455,6 +455,9 @@ async function selectCandidate(work, id, preferredRun = null, { refreshList = fa
   if (!previous) {
     candidate = null;
     byId("threads").replaceChildren();
+    byId("new-thread-panel").hidden = true;
+    byId("new-thread-panel").open = false;
+    byId("threads").before(byId("thread-form"));
     panel.hidden = true;
     closeEvidence(false);
     byId("candidate-actions").open = false;
@@ -514,8 +517,9 @@ async function refreshCandidate(state, runId = state.evaluation?.runId) {
 
 function computeWeightedScore({ work, evaluation, item }) {
   if (evaluation.jobVersion !== work.details?.version) return null;
-  const review = item.reviews.find((entry) => entry.runId === evaluation.runId && entry.decision !== "reject");
-  const revisions = new Map(review?.scoreRevisions.map((entry) => [entry.scoreId, entry.revisedScore]));
+  const latest = item.reviews.find((entry) => entry.runId === evaluation.runId);
+  const changes = latest && latest.decision !== "reject" ? latest.scoreRevisions : [];
+  const revisions = new Map(changes.map((entry) => [entry.scoreId, entry.revisedScore]));
   const weights = new Map(work.details.dimensions.map((dimension) => [dimension.id, dimension.weight]));
   let covered = 0;
   let total = 0;
@@ -1179,6 +1183,7 @@ function balancedWeights(total) {
 
 function equalizeWeights(prefix) {
   const fields = byId(prefix + "job-dimensions").querySelectorAll('[data-field="weight"]');
+  if (!fields.length) return;
   const share = Math.round(10000 / fields.length);
   fields.forEach((field, index) => {
     field.value = (index === fields.length - 1 ? 10000 - share * index : share) / 100;

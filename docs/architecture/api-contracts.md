@@ -114,7 +114,7 @@
 | Job / JobVersion | Job 给出 id、status、currentVersion、draftVersion。版本给出 version、publicationStatus、title、jd、openings、salaryRange、requirements、dimensions。要求含 id、kind（required/preferred/bonus）、description、keyEvidence，确定性硬条件还含 accept、reject、fields 和可选 matchMode（exact、token、context，缺省 exact）。维度含 id、name、rubric、weight |
 | FileDeclaration / UploadedFile | FileDeclaration 逐项给 filename、mediaType、sizeBytes。UploadedFile 给 fileId、contentDigest。文件 ID 由上传会话发放。初版接收 PDF 与 DOCX，其他 Word 格式需经解析器验证后开放 |
 | UploadSession / IntakeReceipt | UploadSession 给 id、expiresAt、uploads，每项含 fileId、uploadUrl、requiredHeaders。IntakeReceipt 给 id、status，HR 可见文件级 fileId、status、applicationId?、errorCode? |
-| CandidateCard / Application | 档案给 candidateId、displayName、authorizedResumeIds。申请给 id、jobId、candidateId、version、status、activeRoute、currentRunId?、contactEmail? |
+| CandidateCard / Application | 档案给 candidateId、displayName、authorizedResumeIds。申请给 id、jobId、candidateId、version、status、activeRoute、currentRunId?、contactEmail?、resumeEmail? |
 | Evaluation / Evidence | Evaluation 给 runId、jobVersion、status、evaluatorVersion、errorCode?、requirements（id、result、reason、evidenceIds）、dimensions（id、status、score、rationale、limitations、evidenceIds）。Evidence 给 id、sourceType、sourceVersion、confidence、locator、excerpt、questionId?、responseRound?。分数为 0 到 100 或未知时为 null |
 | RoutingDecision / EvaluationReview | 分流给 decisionId、runId、ruleVersion、route、reason、supersedesId?。复核给 reviewId、runId、reviewerId、decision、reason。scoreRevisions 每项含 scoreId、revisedScore、evidenceId、reason |
 | RecommendationBatch / ApplicationDecision | 批次给 batchId、jobVersion、items、nextCursor，推荐项含 applicationId、runId、rank、evidenceIds、risks、unknowns。推进决定给 decisionId、runId、reviewId、decision（advance/hold/close）、decidedAt |

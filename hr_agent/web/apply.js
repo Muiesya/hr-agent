@@ -5,6 +5,7 @@ let initStamp = 0;
 let timer;
 let attempt = 0;
 let inactive = false;
+let receiptProcessing = false;
 const delays = [1000, 2000, 3000, 5000, 5000];
 
 function stopReceiptPoll() {
@@ -14,11 +15,12 @@ function stopReceiptPoll() {
 function scheduleReceiptPoll() {
   stopReceiptPoll();
   if (inactive || document.hidden || attempt >= delays.length) return;
-  timer = setTimeout(() => check(true), delays[attempt++]);
+  timer = setTimeout(() => check(true), delays[attempt]);
 }
 
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) stopReceiptPoll();
+  else if (receipt && receiptProcessing) scheduleReceiptPoll();
 });
 window.addEventListener("pagehide", () => {
   inactive = true;
@@ -137,6 +139,8 @@ async function check(automatic = false) {
   stopReceiptPoll();
   if (!automatic) attempt = 0;
   if (byId("check").disabled || (automatic && (inactive || document.hidden))) return;
+  if (automatic) attempt++;
+  receiptProcessing = false;
   const button = byId("check");
   button.disabled = true;
   try {
@@ -144,7 +148,8 @@ async function check(automatic = false) {
     const state = receiptStates[result.status] || receiptStates.received;
     byId("receipt-status").replaceChildren(statusPill(state.label, state.tone));
     renderReceiptMeta(new Date());
-    if (result.status === "processing") scheduleReceiptPoll();
+    receiptProcessing = result.status === "processing";
+    if (receiptProcessing) scheduleReceiptPoll();
   } catch (error) {
     notice(error.message, true);
   } finally {

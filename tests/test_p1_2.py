@@ -1,4 +1,7 @@
+import json
 import os
+from pathlib import Path
+from uuid import uuid4
 
 import pytest
 import psycopg
@@ -74,6 +77,63 @@ def test_duplicate_candidates_scope_and_cursor(hr_app, verification_api, decisio
                                  "decision": decision, "reason": "Confirmed by HR"})
     assert response.status_code == 201
     assert str(other) not in {i["applicationId"] for i in client.get(url, headers=headers).json()["items"]}
+
+
+def test_resume_email_extraction_isolation_ambiguity_and_erasure(hr_app, verification_api, monkeypatch):
+    intake, *_, org, job, application, hidden = hr_app
+    client, _, headers = verification_api
+    url = f"/api/v1/organizations/{org}/jobs/{job}/applications/{application}"
+
+    def details():
+        return client.get(url, headers=headers).json()
+
+    def upload(job_id, app_id):
+        add_file(conn, org, job_id, app_id, channel="upload")
+        source = conn.execute(
+            """INSERT INTO recruitment.candidate_sources
+               (org_id,candidate_id,channel,submission_key,purpose,processing_basis)
+               VALUES (%s,%s,'upload',gen_random_uuid()::text,'recruitment','authorized_hr_upload') RETURNING id""",
+            (org, candidate),
+        ).fetchone()[0]
+        resume = conn.execute(
+            """INSERT INTO recruitment.resumes(org_id,candidate_id,source_id,version,object_key,content_digest)
+               VALUES (%s,%s,%s,1,gen_random_uuid()::text,'digest') RETURNING id""", (org, candidate, source),
+        ).fetchone()[0]
+        conn.execute("INSERT INTO recruitment.application_resumes(org_id,application_id,candidate_id,resume_id)"
+                     " VALUES (%s,%s,%s,%s)", (org, app_id, candidate, resume))
+        key = f"{uuid4()}.parsed.json"
+        conn.execute("INSERT INTO recruitment.candidate_processing_records"
+                     "(org_id,resume_id,attempt,status,parser_version,parsed_object_key)"
+                     " VALUES (%s,%s,1,'complete','test',%s)", (org, resume, key))
+        return intake.root / key
+
+    def write(path, *emails):
+        path.write_text(json.dumps({"fields": {"email": [{"value": v} for v in emails]}}), encoding="utf-8")
+
+    candidate = int(details()["candidateId"])
+    with psycopg.connect(os.environ["HR_AGENT_TEST_DSN"], autocommit=True) as conn:
+        other = conn.execute(
+            "INSERT INTO recruitment.applications(org_id,job_id,candidate_id) VALUES (%s,%s,%s) RETURNING id",
+            (org, hidden, candidate),
+        ).fetchone()[0]
+        write(upload(hidden, other), "hidden@example.org")
+        assert details()["resumeEmail"] is None
+        path = upload(job, application)
+        assert details()["resumeEmail"] is None
+        write(path)
+        assert details()["resumeEmail"] is None
+        email = "person@example.org"
+        write(path, email, email.upper())
+        assert details()["resumeEmail"] is None
+        write(path, email, f" {email} ", "invalid")
+        result = details()
+        assert result["resumeEmail"] == email and result["contactEmail"] is None
+        monkeypatch.setattr(Path, "read_text", lambda *_a, **_kw: pytest.fail("read after erasure"))
+        conn.execute("UPDATE recruitment.applications SET erasure_started_at=now() WHERE id=%s", (application,))
+        assert details()["resumeEmail"] is None
+        conn.execute("UPDATE recruitment.applications SET erasure_started_at=NULL WHERE id=%s", (application,))
+        conn.execute("UPDATE recruitment.candidates SET erasure_started_at=now() WHERE id=%s", (candidate,))
+        assert details()["resumeEmail"] is None
 
 
 def test_contact_email_scope_ambiguity_and_erasure(hr_app, verification_api):

@@ -1,7 +1,10 @@
 """Human reviews, frozen shortlist reports and final decisions."""
 
+import json
+
 from psycopg.types.json import Jsonb
 
+from .evaluation import PARSED_KEY
 from .ingest import IntakeError, fingerprint
 from .resume import EMAIL
 
@@ -353,11 +356,45 @@ class HRReviewService:
                 "activeRoute": row["route"], "currentRunId": str(row["run_id"]) if row["run_id"] else None,
                 "decision": row["decision"]}
 
+    def _resume_email(self, conn, row):
+        if row["app_erasure"] is not None or row["cand_erasure"] is not None:
+            return None
+        records = conn.execute(
+            """SELECT p.parsed_object_key FROM recruitment.application_resumes ar
+               JOIN LATERAL (
+                 SELECT parsed_object_key FROM recruitment.candidate_processing_records pr
+                 WHERE (pr.org_id,pr.resume_id)=(ar.org_id,ar.resume_id) AND pr.status='complete'
+                 ORDER BY pr.attempt DESC LIMIT 1
+               ) p ON true
+               WHERE ar.org_id=%s AND ar.application_id=%s
+               ORDER BY ar.resume_id DESC LIMIT 10""", (row["org_id"], row["id"]),
+        ).fetchall()
+        emails = set()
+        for record in records:
+            key = record["parsed_object_key"]
+            if not isinstance(key, str) or not PARSED_KEY.fullmatch(key):
+                continue
+            try:
+                parsed = json.loads((self.intake.root / key).read_text(encoding="utf-8"))
+                entries = parsed["fields"]["email"]
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            if not isinstance(entries, list):
+                continue
+            for entry in entries:
+                value = entry.get("value") if isinstance(entry, dict) else None
+                if isinstance(value, str):
+                    value = value.strip()
+                    if len(value) <= 254 and EMAIL.fullmatch(value):
+                        emails.add(value)
+        return next(iter(emails)) if len(emails) == 1 else None
+
     def application_details(self, actor, job_id, application_id):
         with self.intake.transaction(actor.org_id) as conn:
             self.intake.authorize(conn, actor, job_id=job_id)
             row = conn.execute(
                 """SELECT a.*,c.display_name,r.route,r.run_id,d.decision,
+                   a.erasure_started_at AS app_erasure,c.erasure_started_at AS cand_erasure,
                    CASE WHEN c.erasure_started_at IS NULL AND a.erasure_started_at IS NULL THEN (
                      SELECT CASE WHEN count(DISTINCT b.contact->>'email')=1 THEN min(b.contact->>'email') END
                      FROM recruitment.intake_files f
@@ -381,6 +418,7 @@ class HRReviewService:
             ).fetchall()
             email = row["contact_email"]
             return {**self.application_view(row),
+                    "resumeEmail": self._resume_email(conn, row),
                     "contactEmail": email if email and len(email) <= 254 and EMAIL.fullmatch(email) else None,
                     "reviews": [self.review_details(conn, item) for item in reviews]}
 

@@ -24,7 +24,14 @@ const reasonNames = {
   score_evidence_missing: "缺少评分依据。",
   key_evidence_sufficient: "关键证据充足。",
 };
+const auditObjectTypes = {
+  job: "岗位", application: "投递", candidate: "候选人", job_rule_template: "规则模板",
+  data_erasure_request: "数据清理申请", communication_thread: "邮件会话", outbound_action: "外联邮件",
+  agent_task: "后台任务", auth_session: "登录会话",
+};
 const auditNames = {
+  job_rule_template_created: "创建规则模板", job_rule_template_deactivated: "停用规则模板",
+  session_created: "创建登录会话", session_revoked: "撤销登录会话",
   job_created: "新建岗位", job_draft_created: "新增岗位草稿", job_published: "发布岗位",
   job_invitation: "生成投递链接", job_closed: "关闭岗位", evaluation_review: "改分与复核",
   application_decision: "面试决定", application_withdrawal: "标记候选人已撤回", verification_request_resolved: "结束待验证问题",
@@ -99,7 +106,9 @@ async function authenticated(connection, operation) {
   try {
     return await operation();
   } catch (error) {
+    if (connection !== session) error.handled = true;
     if (error.status === 401 && connection.csrfToken && connection === session) {
+      error.handled = true;
       resetWorkbench();
       byId("connection").open = true;
       notice("会话已失效，请重新连接。", true);
@@ -136,7 +145,7 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 
-function beginPoll(kind, work) {
+function beginPoll(kind, work, onProgress) {
   stopPoll(kind);
   const poll = { attempts: 0 };
   polls.set(kind, poll);
@@ -164,6 +173,7 @@ function beginPoll(kind, work) {
       } catch (error) {
         if (!current()) return;
         if (error.status === 404 && fallback) {
+          notice("自动筛选状态暂不可用，请稍后手动刷新。");
           poll.usedFallback = true;
           path = fallback;
           fallback = null;
@@ -176,12 +186,15 @@ function beginPoll(kind, work) {
         poll.controller = null;
       }
       if (!current()) return;
-      if (!result || !terminal(result, poll)) return poll.schedule();
+      if (!result || !terminal(result, poll)) {
+        if (result) onProgress?.(result, poll);
+        return poll.schedule();
+      }
       poll.schedule = null;
       try {
         await finish(result, current, poll.usedFallback);
       } catch (error) {
-        if (current()) notice(error.message, true);
+        if (current() && !error?.handled) notice(error.message, true);
       } finally {
         if (current()) stopPoll(kind);
       }
@@ -204,7 +217,7 @@ function action(label, handler, className = "outline") {
     try {
       await handler();
     } catch (error) {
-      notice(error.message, true);
+      if (!error?.handled) notice(error.message, true);
     } finally {
       button.disabled = false;
     }
@@ -213,14 +226,16 @@ function action(label, handler, className = "outline") {
 }
 
 async function runAction(handler) {
-  try { await handler(); } catch (error) { notice(error.message, true); }
+  try { await handler(); } catch (error) { if (!error?.handled) notice(error.message, true); }
 }
 
 function bindButton(id, handler) {
   const button = byId(id);
   button.addEventListener("click", async () => {
     button.disabled = true;
-    try { await runAction(handler); } finally { button.disabled = false; }
+    try { await runAction(handler); } finally {
+      button.disabled = id === "recommend" && (!job?.currentVersion || job.status === "closed");
+    }
   });
 }
 
@@ -246,7 +261,7 @@ onSubmit(byId("reason-form"), async (data) => {
     await handler(reason);
     if (handler === reasonHandler) byId("reason-dialog").close();
   } catch (error) {
-    if (handler === reasonHandler) {
+    if (!error?.handled && handler === reasonHandler) {
       errorNotice.textContent = error.message;
       errorNotice.hidden = false;
     }
@@ -270,7 +285,13 @@ async function loadJobs(connection, initial) {
     const result = initial ?? await request(connection, connection.root + "/jobs");
     if (connection !== session) return;
     list.replaceChildren(...result.items.map((item) => {
-      const button = action(item.title || "岗位 " + item.id, () => selectJob(connection, item.id));
+      const button = action("", () => selectJob(connection, item.id));
+      button.append(node("span", item.title || "岗位 " + item.id, "job-nav-title"));
+      if (["draft", "closed"].includes(item.status)) {
+        const tag = node("span", statuses[item.status], "job-nav-status");
+        tag.dataset.status = item.status;
+        button.append(tag);
+      }
       if (job?.id === item.id) button.setAttribute("aria-current", "true");
       return button;
     }));
@@ -316,7 +337,12 @@ async function selectJob(connection, id) {
   byId("invite-action").hidden = work.status !== "open";
   byId("invite").hidden = work.status !== "open";
   byId("invite-help").hidden = work.status !== "open";
-  byId("close-job-zone").hidden = work.status === "closed";
+  const closed = work.status === "closed";
+  byId("close-job-action").hidden = closed;
+  byId("upload-form").hidden = closed;
+  byId("upload-draft-hint").hidden = closed || Boolean(work.currentVersion);
+  byId("recommend").disabled = closed || !work.currentVersion;
+  byId("recommend").title = closed ? "岗位已关闭" : work.currentVersion ? "" : "请先发布岗位";
   byId("edit-job").disabled = work.status === "closed";
   await Promise.all([loadJobs(connection), loadCandidates(work), loadOpenAudit(work)]);
 }
@@ -384,7 +410,7 @@ async function loadCandidates(work, cursor) {
     if (!list.children.length) {
       const filtered = Boolean(selection.route || selection.status);
       list.append(emptyCard(
-        "没有符合筛选条件的候选人。",
+        filtered ? "没有符合筛选条件的候选人。" : "还没有候选人。",
         filtered ? "当前筛选条件下暂无记录，可清除筛选查看全部候选人。" : "可通过批量上传简历或分享投递链接接收候选人。",
         filtered ? action("清除筛选", () => {
           updateFilters({ route: "", status: "" });
@@ -453,7 +479,7 @@ async function selectCandidate(work, id, preferredRun = null, { refreshList = fa
     const active = item.status === "active";
     byId("candidate-name").textContent = item.displayName || "候选人 " + item.candidateId;
     byId("candidate-contact").textContent = item.contactEmail || item.resumeEmail || "";
-    byId("candidate-id").textContent = "候选人 ID " + item.candidateId;
+    byId("candidate-id").textContent = "编号 #" + item.candidateId;
     byId("candidate-route").replaceChildren(pill(active ? routeNames[item.activeRoute] || "资料待评估" : statuses[item.status],
       item.status === "withdrawn" ? "danger" : item.status === "decided" ? "success" : active && item.activeRoute !== "hr_review" ? "warning" : "info"));
     byId("evaluate").hidden = item.status === "withdrawn" || !work.currentVersion;
@@ -533,17 +559,18 @@ function renderEvaluation(state) {
     panel.append(err);
   }
   if (!evaluation || evaluation.status !== "complete") {
-    if (evaluation?.evaluatorVersion) panel.append(node("p", "评估器版本 · " + evaluation.evaluatorVersion, "secondary"));
+
     panel.append(emptyCard(
       evaluation ? "评估" + (statuses[evaluation.status] || "状态待确认") + "。" : "此申请尚无评估记录。",
       evaluation ? "等待后台处理或查看上方错误信息后重新发起评估。" : "可通过「更多候选人操作」发起岗位规则评估。",
     ));
+    if (evaluation?.evaluatorVersion) panel.append(node("p", "评估器版本 · " + evaluation.evaluatorVersion, "eval-footnote"));
     return;
   }
   const summary = node("div", undefined, "assessment-summary");
   const scored = evaluation.dimensions.filter((dimension) => dimension.score !== null && dimension.evidenceIds.length);
   summary.append(node("p", scored.length + "/" + evaluation.dimensions.length + " 维度有据", "coverage-metric"));
-  if (evaluation.evaluatorVersion) summary.append(node("span", "评估器版本 · " + evaluation.evaluatorVersion, "badge"));
+
   const hardFlags = evaluation.requirements.filter((item) => item.kind === "required" && ["unmet", "conflict"].includes(item.result));
   const score = computeWeightedScore(state);
   if (score != null) summary.prepend(node("span", "综合得分 " + score.toFixed(1), "total-score-metric"));
@@ -558,6 +585,7 @@ function renderEvaluation(state) {
   dimensions.append(node("h3", "评分维度"));
   columns.append(requirements, dimensions);
   panel.append(summary, columns);
+  if (evaluation.evaluatorVersion) panel.append(node("p", "评估器版本 · " + evaluation.evaluatorVersion, "eval-footnote"));
   for (const requirement of evaluation.requirements) {
     const article = node("article", undefined, "assessment");
     article.dataset.result = requirement.result || "unknown";
@@ -798,9 +826,9 @@ async function loadAudit(work, cursor) {
       const time = node("time", dateLabel(entry.occurredAt));
       time.dateTime = entry.occurredAt;
       for (const [label, value] of [
-        ["时间", time], ["操作者", entry.actorId ? String(entry.actorId) : "系统"],
+        ["时间", time], ["操作者", entry.actorId ? "HR #" + entry.actorId : "系统"],
         ["动作", (auditNames[entry.action] || "其他操作") +
-          (entry.objectType ? " · " + entry.objectType + (entry.objectId ? " #" + entry.objectId : "") : "")],
+          (entry.objectType ? " · " + (Object.hasOwn(auditObjectTypes, entry.objectType) ? auditObjectTypes[entry.objectType] : entry.objectType) + (entry.objectId ? " #" + entry.objectId : "") : "")],
         ["理由", Object.hasOwn(auditReasons, entry.reason) ? auditReasons[entry.reason] : entry.reason || "无备注"],
       ]) {
         const cell = node("td");
@@ -847,6 +875,11 @@ async function loadMail(state) {
   if (!accounts.items.length) select.append(option("暂无授权账号", ""));
   form.hidden = state.item.status === "withdrawn" || !accounts.items.length;
   byId("threads").replaceChildren(...cards);
+  const panel = byId("new-thread-panel");
+  panel.hidden = !cards.length || form.hidden;
+  panel.open = false;
+  if (cards.length) panel.append(form);
+  else byId("threads").before(form);
   if (!cards.length && !form.hidden) {
     byId("threads").append(node("p", "填写补问邮件，保存后需人工批准才会发送。", "secondary"), draftForm(state));
   } else if (!cards.length) {
@@ -882,7 +915,7 @@ function draftForm(state, path, previous) {
     }
     form.append(group);
   }
-  const submit = node("button", previous ? "保存修订草稿" : "保存首次联系草稿");
+  const submit = node("button", previous ? "保存修订草稿" : "保存首次联系草稿", "outline");
   submit.type = "submit";
   form.append(submit);
   onSubmit(form, async (values) => {
@@ -944,8 +977,9 @@ function taskPanel(state, taskId) {
     }
     details.append(controls);
   };
-  section.append(action("查询任务状态", load, "outline btn-sm"), details);
-  return section;
+  const refresh = action("查询任务状态", load, "outline btn-sm");
+  section.append(refresh, details);
+  return { element: section, load: () => refresh.click() };
 }
 
 async function renderThread(state, thread) {
@@ -970,7 +1004,8 @@ async function renderThread(state, thread) {
     const row = node("div", undefined, "mail-entry");
     const denied = draft.approvalDecision === "denied" && draft.status === "draft";
     const heading = node("div", undefined, "assessment-summary");
-    heading.append(pill(denied ? "草稿 · 已驳回" : draftNames[draft.status] || "状态待确认",
+    const approved = draft.status === "draft" && !denied && (draft.approvalId || draft.approvalDecision === "approved");
+    heading.append(approved ? pill("已审批·待派发", "success") : pill(denied ? "草稿 · 已驳回" : draftNames[draft.status] || "状态待确认",
       denied ? "danger" : { sent: "success", failed: "danger", cancelled: "danger", unknown: "warning" }[draft.status]),
     node("code", "v" + draft.version));
     const preview = node("details", undefined, "workbench-detail");
@@ -984,7 +1019,7 @@ async function renderThread(state, thread) {
         notice(decision === "approved" ? "邮件已审批，等待派发。" : "邮件草稿已驳回。", false, "success");
       };
       const controls = node("div", undefined, "evidence-links");
-      controls.append(action("批准此版本", () => approve("approved", "HR 已核对收件人及正文"), "btn-sm"),
+      controls.append(action("批准此版本", () => approve("approved", "HR 已核对收件人及正文"), "outline btn-sm"),
         action("驳回此版本", () => openReason("驳回邮件草稿", (reason) => approve("denied", reason),
           "此版本会留下驳回记录，不进入派发。", true), "outline danger btn-sm"));
       row.append(controls);
@@ -996,7 +1031,11 @@ async function renderThread(state, thread) {
     }
     if (draft.taskId) {
       const progress = node("details", undefined, "workbench-detail");
-      progress.append(node("summary", "派发进度"), taskPanel(state, draft.taskId));
+      const task = taskPanel(state, draft.taskId);
+      progress.append(node("summary", "派发进度"), task.element);
+      progress.addEventListener("toggle", () => {
+        if (progress.open && progress.isConnected) task.load();
+      }, { once: true });
       row.append(progress);
     }
     card.append(row);
@@ -1032,7 +1071,7 @@ async function restoreSession() {
   try {
     await enterWorkbench(await api(sessionPath));
   } catch (error) {
-    if (session || ![401, 404].includes(error.status)) notice("恢复会话失败，请重新连接。", true);
+    if (!error?.handled && (session || ![401, 404].includes(error.status))) notice("恢复会话失败，请重新连接。", true);
   } finally {
     submit.disabled = false;
   }
@@ -1062,6 +1101,9 @@ function resetWorkbench() {
   if (session) session.csrfToken = undefined;
   session = null;
   byId("logout").hidden = true;
+  byId("org-indicator").hidden = true;
+  byId("org-indicator").textContent = "";
+  byId("connection-summary").textContent = "连接工作台";
   job = candidate = null;
   ++jobLoad;
   ++candidateLoad;
@@ -1079,6 +1121,9 @@ async function enterWorkbench({ orgId, token, csrfToken }) {
   resetWorkbench();
   session = connection;
   byId("logout").hidden = false;
+  byId("org-indicator").textContent = "组织 #" + orgId;
+  byId("org-indicator").hidden = false;
+  byId("connection-summary").textContent = "当前组织 #" + orgId + "（切换）";
   connectForm.reset();
   await loadJobs(connection, initial);
   if (connection !== session) return;
@@ -1246,7 +1291,7 @@ function openTemplate(copy) {
       return;
     }
   }
-  byId("template-error").before(templateRules);
+  preview.before(templateRules);
   templateForm.reset();
   templateResult.textContent = "";
   byId("template-error").hidden = true;
@@ -1450,8 +1495,11 @@ function readRules(values, prior, prefix = "") {
 
 byId("new-job").addEventListener("click", () => openJobDialog());
 byId("edit-job").addEventListener("click", () => openJobDialog(job));
-function closeEditor() {
-  if (!editor.saving && (!editor.dirty || window.confirm("放弃未保存的岗位修改？"))) byId("job-dialog").close();
+async function closeEditor() {
+  const state = editor;
+  if (!state || state.saving || byId("confirm-dialog").open) return;
+  if (state.dirty && !await openConfirm("放弃未保存的岗位修改？", "关闭后当前未保存的岗位信息与规则将丢失。", "放弃修改")) return;
+  if (state === editor) byId("job-dialog").close();
 }
 byId("close-dialog").addEventListener("click", closeEditor);
 byId("job-dialog").addEventListener("cancel", (event) => {
@@ -1501,6 +1549,7 @@ onSubmit(byId("job-form"), async (values) => {
     byId("job-dialog").close();
     notice("岗位草稿已保存，请检查后发布。", false, "success");
   } catch (error) {
+    if (error?.handled) return;
     errorNotice.textContent = templateSelect.value && error.status === 404
       ? "模板可能已停用，请刷新模板后重新选择。" : error.message;
     errorNotice.hidden = false;
@@ -1660,13 +1709,29 @@ onSubmit(byId("upload-form"), async (data) => {
   const files = data.getAll("resumes").filter((item) => item.size > 0);
   if (!files.length) throw Error("请选择至少一份简历。");
   stopPoll("简历");
-  const manifest = await authenticated(work.session, () =>
-    uploadFiles(jobPath(work), work.session.token, files, work.session.csrfToken));
-  if (work !== job) return;
+  const submit = byId("upload-form").querySelector("button");
+  submit.textContent = "上传中…";
+  notice("正在上传 " + files.length + " 份简历…");
+  let batch;
   const path = jobPath(work) + "/imports";
-  const batch = await post(work.session, path, manifest);
+  try {
+    const manifest = await authenticated(work.session, () =>
+      uploadFiles(jobPath(work), work.session.token, files, work.session.csrfToken));
+    if (work !== job) return;
+    batch = await post(work.session, path, manifest);
+  } finally {
+    submit.textContent = "上传";
+  }
   if (work !== job) return;
-  const watch = beginPoll("简历", work);
+  const watch = beginPoll("简历", work, ({ items = [], summary, batchStatus }, poll) => {
+    if (poll.usedFallback) return notice("正在解析简历，自动筛选状态暂不可用，请稍后手动刷新。");
+    if (batchStatus !== "processed") {
+      const parsed = items.filter((file) => file.status === "parsed").length;
+      notice("正在解析简历（已解析 " + parsed + "/" + files.length + " 份）…");
+    } else if (summary.tasksQueued || summary.tasksRunning) {
+      notice("解析完成，自动筛选中（排队 " + summary.tasksQueued + " / 运行 " + summary.tasksRunning + "）…");
+    } else notice("简历已解析，正在检查自动筛选任务…");
+  });
   byId("upload-form").reset();
   const batchPath = path + "/" + batch.id;
   watch(batchPath + "/pipeline-status", importFinished, async (result, current, usedFallback) => {
@@ -1875,7 +1940,7 @@ decisionForm.addEventListener("submit", async (event) => {
     }
     notice("决定已记录。", false, "success");
   } catch (error) {
-    notice(error.message, true);
+    if (!error?.handled) notice(error.message, true);
   } finally {
     decisionForm.inert = reviewForm.inert = false;
   }

@@ -53,6 +53,10 @@ class Workbench:
 
     def connect(self, org, token):
         response = self.page.goto(self.base)
+        if self.page.viewport_size["width"] == 390:
+            assert_no_horizontal_overflow(self.page)
+            assert self.page.evaluate("""document.querySelector("#main").getBoundingClientRect().top -
+                document.querySelector(".sidebar").getBoundingClientRect().bottom <= 32""")
         directives = response.headers["content-security-policy"]
         assert all(value in directives for value in ("default-src 'self'", "object-src 'none'", "frame-ancestors 'none'"))
         self.page.get_by_label("组织 ID").fill(str(org))
@@ -261,6 +265,8 @@ def test_browser_template_management(prepared_app, mail_app):
             listing = loc("#template-list")
             select = loc("#job-template")
             expect(listing).to_contain_text("还没有规则模板")
+            expect(loc("#template-manager.workbench-detail")).to_be_visible()
+            expect(loc(".field-group > #template-name, .field-group > #template-description")).to_have_count(2)
             loc("#new-template").click()
             save = loc("#create-template")
             loc("#template-name").fill("   ")
@@ -290,6 +296,7 @@ def test_browser_template_management(prepared_app, mail_app):
             expect(listing).to_contain_text("研发通用")
             expect(listing).to_contain_text("<img src=x>")
             expect(listing.locator("img")).to_have_count(0)
+            assert listing.get_by_role("button", name="停用").first.bounding_box()["width"] < 220
             expect(select).to_contain_text("研发通用")
             loc("#hard-rules [data-field=description]").fill("SQL")
             loc("#job-dimensions [data-field=name]").fill("数据设计")
@@ -368,6 +375,8 @@ def test_browser_cookie_tenant_switch_and_expiry(prepared_app, mail_app):
             monitor_browser(page, problems)
             Workbench(page, url).connect(org, token)
             expect(page.locator("#new-job")).to_be_enabled()
+            expect(page.locator(".masthead-right #org-indicator")).to_have_text(f"组织 #{org}")
+            expect(page.locator(".masthead-right #logout")).to_be_visible()
             auth = url + "/api/v1/auth/session"
             csrf = page.request.get(auth).json()["csrfToken"]
             rule = {"name": "第一组织", "requirements": [{"kind": "required", "description": "SQL"}],
@@ -389,6 +398,8 @@ def test_browser_cookie_tenant_switch_and_expiry(prepared_app, mail_app):
             with page.expect_response(f"**/organizations/{other}/jobs"):
                 page.locator("#connect-form button").click()
             current = page.request.get(auth).json()
+            expect(page.locator("#connection-summary")).to_have_text(f"当前组织 #{other}（切换）")
+            expect(page.locator("#org-indicator")).to_have_text(f"组织 #{other}")
             assert str(current["orgId"]) == str(other) and current["csrfToken"] != csrf
             page.locator("#new-job").click()
             expect(page.locator("#template-status")).to_contain_text("暂无可用模板")
@@ -402,6 +413,9 @@ def test_browser_cookie_tenant_switch_and_expiry(prepared_app, mail_app):
                 page.locator("#refresh-templates").click()
             expect(page.locator("#connect-org")).to_be_visible()
             expect(page.locator("#logout")).to_be_hidden()
+            expect(page.locator("#workflow-error")).to_have_text("会话已失效，请重新连接。")
+            expect(page.locator("#org-indicator")).to_be_hidden()
+            expect(page.locator("#connection-summary")).to_have_text("连接工作台")
             expect(page.locator("#new-job")).to_be_disabled()
             expect(page.locator("#job-template option")).to_have_count(0)
             assert problems == [f"401 {expired.value.url}"]
@@ -421,6 +435,10 @@ def monitor_browser(page, problems):
 
 
 def assert_no_horizontal_overflow(page):
+    assert page.evaluate("""() => [document.documentElement, document.body].every(
+        el => getComputedStyle(el).overflowX === 'visible')""")
+    assert page.locator(".masthead, dialog[open], dialog[open] .dialog-body").evaluate_all(
+        "els => els.every(el => el.scrollWidth <= el.clientWidth)")
     metrics = page.evaluate("""() => ({
         docScroll: document.documentElement.scrollWidth,
         bodyScroll: document.body.scrollWidth,
@@ -438,6 +456,8 @@ def assert_triple_encoded_pills(page):
         for (const pill of document.querySelectorAll('.status-pill')) {
             if (pill.offsetParent === null) continue;
             const tone = pill.dataset.tone;
+            const style = getComputedStyle(pill);
+            if (style.borderTopWidth !== '1px' || style.borderTopColor === 'rgba(0, 0, 0, 0)') invalid.push(tone);
             const icon = pill.querySelector('svg.pill-icon[aria-hidden="true"]');
             const text = pill.textContent.trim();
             if (!['info', 'success', 'warning', 'danger'].includes(tone) || !icon || !text) {
@@ -526,12 +546,19 @@ def test_browser_job_publication_and_mobile_application(prepared_app, tmp_path):
             assert auth.value.status == 404
             assert jobs.value.headers["authorization"] == "Bearer " + token
             workbench.create_draft("切岗验收")
+            expect(desktop.locator("#recommend")).to_be_disabled()
+            expect(desktop.locator("#upload-draft-hint")).to_be_visible()
+            expect(desktop.locator("#candidate-list")).to_contain_text("还没有候选人。")
             invitation = workbench.create_invite("平台工程师验收")
+            expect(desktop.locator("#recommend")).to_be_enabled()
+            expect(desktop.locator("#upload-draft-hint")).to_be_hidden()
+            expect(desktop.locator("#jobs [aria-current=true] .job-nav-status")).to_have_count(0)
             mobile = mobile_context.new_page()
             monitor_browser(mobile, problems)
             form = ApplicationForm(mobile)
             batch = form.submit(invitation)
             intake.process_batch(org, int(batch))
+            expect(mobile.get_by_text("申请已接收。")).to_be_visible()
             mobile.get_by_role("button", name="查询状态").click()
             expect(mobile.get_by_text("申请已接收。")).to_be_visible()
             assert_triple_encoded_pills(mobile)
@@ -550,19 +577,32 @@ def test_browser_job_publication_and_mobile_application(prepared_app, tmp_path):
                 "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                 "buffer": make_docx(["Name: Browser Sam", "Email: sam@example.invalid", "Skills", "Python"]),
             })
-            with desktop.expect_response(lambda reply: reply.url.endswith("/imports")) as imported:
+            pending_upload = []
+            desktop.route("**/upload-sessions", lambda route: pending_upload.append(route), times=1)
+            with desktop.expect_request("**/upload-sessions"):
                 desktop.get_by_role("button", name="上传", exact=True).click()
+            expect(desktop.locator("#status")).to_have_text("正在上传 1 份简历…")
+            expect(desktop.locator("#upload-form button")).to_have_text("上传中…")
+            with desktop.expect_response(lambda reply: reply.url.endswith("/imports")) as imported:
+                pending_upload[0].continue_()
+            expect(desktop.locator("#upload-form button")).to_have_text("上传")
             batch_id = imported.value.json()["id"]
             pipeline = f"**/imports/{batch_id}/pipeline-status"
             with desktop.expect_response(pipeline) as pending:
                 pass
             assert pending.value.json()["batchStatus"] != "processed"
+            expect(desktop.locator("#status")).to_contain_text("正在解析简历")
             intake.process_batch(org, int(batch_id))
             with desktop.expect_response(pipeline) as gap:
                 pass
             data = gap.value.json()
             assert data["batchStatus"] == "processed" and data["items"][0]["taskStatus"] is None
+            expect(desktop.locator("#status")).to_contain_text("正在检查自动筛选任务")
             expect(desktop.locator("#candidate-list")).not_to_contain_text("Browser Sam")
+            desktop.route(pipeline, lambda route: route.fulfill(json={
+                **data, "summary": {"tasksQueued": 1, "tasksRunning": 2},
+            }), times=1)
+            expect(desktop.locator("#status")).to_contain_text("自动筛选中（排队 1 / 运行 2）")
             data["items"][0]["taskStatus"] = "succeeded"
             data["summary"]["tasksSucceeded"] = 1
             desktop.route(pipeline, lambda route: route.fulfill(json=data), times=1)
@@ -756,7 +796,7 @@ def test_browser_job_publication_and_mobile_application(prepared_app, tmp_path):
             desktop.route(pipeline, batch_response)
             with desktop.expect_response(pipeline):
                 upload_batch()
-            desktop.get_by_role("button", name="切岗验收", exact=True).click()
+            desktop.get_by_role("button", name=re.compile(r"^切岗验收.*草稿$")).click()
             expect(desktop.get_by_role("heading", name="切岗验收")).to_be_visible()
             with desktop.expect_response(page_two):
                 pending[0].fulfill(json={"items": [empty], "nextCursor": None})
@@ -841,9 +881,15 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, scena
             expect(desktop.get_by_label("匹配方式")).to_have_value("token")
             desktop.get_by_label("匹配方式").select_option("context")
             expect(desktop.get_by_label("匹配方式")).to_have_value("context")
-            desktop.once("dialog", lambda dialog: dialog.accept())
+
             expect(desktop.get_by_label("维度名称").last).to_have_value("交付质量")
             desktop.get_by_role("dialog").get_by_role("button", name="关闭", exact=True).click()
+            expect(desktop.locator("#confirm-dialog")).to_be_visible()
+            desktop.locator("#confirm-cancel").click()
+            expect(desktop.locator("#job-dialog")).to_be_visible()
+            desktop.keyboard.press("Escape")
+            desktop.locator("#confirm-ok").click()
+            expect(desktop.locator("#job-dialog")).to_be_hidden()
             mobile = mobile_context.new_page()
             monitor_browser(mobile, problems)
             batch_id = int(ApplicationForm(mobile).submit(invitation))
@@ -914,6 +960,9 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, scena
             drawer.get_by_text("原始位置详情").click()
             expect(drawer.locator(".evidence-locator")).to_contain_text('"paragraph"')
             expect(desktop.get_by_text(re.compile(r"^评估器版本 · "))).to_be_visible()
+            expect(desktop.locator(".eval-footnote")).to_contain_text("评估器版本")
+            expect(desktop.locator("#candidate-id")).to_contain_text("编号 #")
+            expect(desktop.locator("#review-panel h3")).to_have_count(0)
             expect(desktop.get_by_text("2/2 维度有据")).to_be_visible()
             expect(desktop.locator(".total-score-metric")).to_have_text("综合得分 80.0")
             assert_triple_encoded_pills(desktop)
@@ -946,6 +995,8 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, scena
             desktop.get_by_label("首次联系正文").fill("您好，想确认您的入职安排。")
             desktop.get_by_role("button", name="保存首次联系草稿").click()
             expect(desktop.get_by_role("button", name="批准此版本")).to_be_visible()
+            primary = desktop.locator("#candidate-panel button:visible:not(.outline):not(.ghost):not(.danger)")
+            expect(primary).to_have_text(["推进到面试"])
             assert [r.url.split("/")[-1] for r in writes] == ["threads", "outbound-actions"]
             assert writes[0].post_data_json["accountId"] == selected
             assert writes[1].url.endswith(f"/threads/{writes[0].response().json()['id']}/outbound-actions")
@@ -957,6 +1008,9 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, scena
             desktop.get_by_label("首次联系正文").fill("您好，请问您方便讨论岗位安排吗？")
             desktop.get_by_role("button", name="保存修订草稿").click()
             desktop.get_by_role("button", name="批准此版本").click()
+            expect(desktop.locator("#threads [data-tone=success]").filter(has_text="已审批·待派发")).to_be_visible()
+            expect(desktop.locator("#threads + #new-thread-panel #thread-form")).to_be_hidden()
+            expect(desktop.locator("#new-thread-panel")).to_have_js_property("open", False)
 
             def task_diagnostics(route):
                 response = route.fetch()
@@ -969,12 +1023,15 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, scena
             desktop.route("**/tasks/*", task_diagnostics, times=1)
             expect(desktop.get_by_role("button", name="查询任务状态")).to_be_hidden()
             desktop.get_by_text("派发进度", exact=True).click()
-            desktop.get_by_role("button", name="查询任务状态").click()
+
             expect(desktop.get_by_text(re.compile(r"^任务 \d+ · 排队中$"))).to_be_visible()
             expect(desktop.get_by_text("任务错误 · fixture_task_error")).to_be_visible()
             expect(desktop.get_by_text(re.compile(r"^dispatch · 第 1 次 .*fixture_step_error$"))).to_be_visible()
             expect(desktop.get_by_role("button", name="恢复", exact=True)).to_be_disabled()
             expect(desktop.get_by_text(re.compile(r"^最近状态变更 · .+"))).to_be_visible()
+            with desktop.expect_response("**/tasks/*"):
+                desktop.get_by_role("button", name="查询任务状态").click()
+            expect(desktop.get_by_text("任务错误 · fixture_task_error")).to_be_hidden()
             desktop.get_by_role("button", name="暂停", exact=True).click()
             workbench.confirm_reason("暂缓外联")
             expect(desktop.get_by_text(re.compile(r"^任务 \d+ · 已暂停$"))).to_be_visible()
@@ -1116,16 +1173,24 @@ def test_browser_governed_workbench_flow(prepared_app, mail_app, tmp_path, scena
             expect(mobile_hr.get_by_role("heading", name="交付质量")).to_be_visible()
             assert mobile_hr.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
             assert desktop.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+            menu.click()
+            expect(desktop.locator("#close-job-zone")).to_have_count(0)
             desktop.get_by_role("button", name="关闭岗位", exact=True).click()
             expect(desktop.get_by_role("dialog").get_by_text("当前状态为招聘中。关闭后停止接收新投递。")).to_be_visible()
             workbench.confirm_reason("岗位已招满")
             expect(desktop.get_by_role("status")).to_have_text("岗位已关闭。")
+            expect(desktop.locator("#close-job-action")).to_have_attribute("hidden", "")
+            expect(desktop.locator("#jobs [data-status=closed]").first).to_have_text("已关闭")
+            expect(desktop.locator("#upload-form")).to_be_hidden()
+            expect(desktop.locator("#recommend")).to_be_disabled()
             desktop.get_by_text("操作审计记录", exact=True).click()
             expect(desktop.get_by_role("columnheader", name="操作者")).to_be_visible()
             expect(desktop.locator("#audit-panel")).to_have_attribute("aria-busy", "false")
             assert desktop.evaluate("getComputedStyle(document.querySelector('.audit-table')).fontVariantNumeric").find("tabular-nums") != -1
             expect(desktop.get_by_text("岗位已招满", exact=True)).to_be_visible()
-            expect(desktop.get_by_text(re.compile(r"· job #\d+$")).first).to_be_visible()
+            expect(desktop.get_by_text(re.compile(r"· 岗位 #\d+$")).first).to_be_visible()
+            expect(desktop.locator("#audit-panel")).not_to_contain_text(re.compile("· (job|application) #"))
+            expect(desktop.locator("#audit-panel")).to_contain_text(re.compile(r"HR #\d+"))
             expect(desktop.get_by_text(literal, exact=True)).to_be_visible()
             mobile_hr.get_by_text("操作审计记录", exact=True).click()
             if revise:
@@ -1183,7 +1248,9 @@ def test_browser_apply_inline_validation_and_a11y(prepared_app):
 
             mobile = mobile_ctx.new_page()
             monitor_browser(mobile, problems)
-            mobile.goto(invitation)
+            mobile.goto(invitation.split("#")[0])
+            expect(mobile.get_by_text("请通过 HR 发送的有效投递链接进入。")).to_be_visible()
+            mobile.evaluate("hash => location.hash = hash", invitation.split("#")[1])
             expect(mobile.get_by_role("heading", name="移动端校验测试岗位")).to_be_visible()
             assert_explicit_label_associations(mobile)
             mobile.get_by_role("button", name="提交申请").click()
@@ -1305,5 +1372,55 @@ def test_browser_first_job_and_percent_rules(prepared_app, mail_app, tmp_path):
             expect(loc("#evaluation article[data-result=met]")).to_contain_text("PostgreSQL")
             expect(loc(".total-score-metric")).to_have_count(0)
             assert not problems, problems
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(os.environ.get("HR_AGENT_RUN_BROWSER") != "1", reason="set HR_AGENT_RUN_BROWSER=1")
+def test_browser_editor_layout_and_expired_submit(prepared_app, mail_app):
+    from playwright.sync_api import expect, sync_playwright
+
+    _, _, org, token = prepared_app
+    with serve(session_app(mail_app)) as url, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=os.getenv("HR_AGENT_BROWSER_EXECUTABLE"))
+        try:
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            problems = []
+            monitor_browser(page, problems)
+            Workbench(page, url).connect(org, token)
+            loc = page.locator
+            loc("#new-job").click()
+            loc("#template-manager summary").click()
+            expect(loc("#job-dialog button:not(.outline):not(.ghost):not(.danger)")).to_have_text(["保存草稿"])
+            for selector in ("#refresh-templates", "#save-as-template", "#new-template", "#add-hard-rule",
+                             "#add-dimension", "[data-remove]"):
+                assert loc(selector).first.bounding_box()["width"] < 220
+            page.set_viewport_size({"width": 390, "height": 844})
+            for dialog in ("#job-dialog", "#template-dialog"):
+                if dialog == "#template-dialog":
+                    loc("#new-template").click()
+                assert_no_horizontal_overflow(page)
+                assert loc(dialog).evaluate("""el => {
+                    const body = el.querySelector('.dialog-body');
+                    const header = el.querySelector('.dialog-header');
+                    const footer = el.querySelector('.dialog-footer-wrap');
+                    body.scrollTop = 0;
+                    const top = header.getBoundingClientRect().top;
+                    const bottom = footer.getBoundingClientRect().bottom;
+                    body.scrollTop = body.scrollHeight;
+                    return body.scrollTop > 0 && top >= 0 && bottom <= innerHeight &&
+                        header.getBoundingClientRect().top === top && footer.getBoundingClientRect().bottom === bottom;
+                }""")
+            loc("#cancel-template").click()
+            loc("#job-form-title").fill("测试")
+            loc("#job-form-jd").fill("测试")
+            page.get_by_label("硬性技能").fill("SQL")
+            page.route("**/jobs", lambda route: route.fulfill(status=401), times=1)
+            with page.expect_response("**/jobs") as expired:
+                loc("#save-job").click()
+            expect(loc("#workflow-error")).to_have_text("会话已失效，请重新连接。")
+            expect(loc("#org-indicator")).to_be_hidden()
+            assert_no_horizontal_overflow(page)
+            assert problems == [f"401 {expired.value.url}"]
         finally:
             browser.close()

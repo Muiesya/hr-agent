@@ -24,11 +24,15 @@
       </div>
       <span class="masthead-label">招聘工作台</span>
     </div>
+    <div class="masthead-right">
+      <span id="org-indicator" class="badge" hidden></span>
+      <button type="button" id="logout" class="ghost btn-sm" hidden>退出登录</button>
+    </div>
   </header>
   <div class="workspace">
     <aside class="sidebar">
       <details id="connection" class="sidebar-connection" open>
-        <summary>连接工作台</summary>
+        <summary id="connection-summary">连接工作台</summary>
         <form id="connect-form">
           <div class="field-group">
             <label for="connect-org">组织 ID</label>
@@ -41,7 +45,7 @@
           <button type="submit">连接</button>
         </form>
       </details>
-      <button type="button" id="logout" class="outline" hidden>退出登录</button>
+
       <nav aria-label="岗位" class="job-nav">
         <div class="section-title">
           <h2>岗位</h2>
@@ -77,6 +81,10 @@
                   <button id="invite" type="button" class="outline" hidden>生成投递链接</button>
                   <p id="invite-help">为候选人创建投递入口。</p>
                 </div>
+                <div class="action-menu-item action-menu-danger" id="close-job-action">
+                  <button id="close-job" type="button" class="outline danger">关闭岗位</button>
+                  <p>关闭岗位后将立即停止接收新的候选人投递。</p>
+                </div>
               </div>
             </details>
           </div>
@@ -101,6 +109,7 @@
               </div>
               <button type="submit" class="outline">上传</button>
             </form>
+            <p id="upload-draft-hint" class="field-hint" hidden>当前为草稿岗位，上传的简历仅解析入库；发布岗位后才会自动触发筛选评估。</p>
             <div class="filter-bar" role="group" aria-label="候选人筛选">
               <div class="filter-group-row">
                 <p>队列</p>
@@ -201,8 +210,8 @@
               <p id="review-warning" hidden>当前评估已退回，请展开「改分与复核」选择「认可评估」或改分后保存复核。</p>
               <details id="review-panel" class="workbench-detail">
                 <summary>改分与复核</summary>
-                <form id="review-form" aria-labelledby="review-title">
-                  <h3 id="review-title">改分与复核</h3>
+                <form id="review-form" aria-label="改分与复核">
+
                   <div class="field-group">
                     <label for="review-outcome">复核结果</label>
                     <select id="review-outcome" name="outcome">
@@ -300,16 +309,13 @@
                 </fieldset>
               </form>
               <div id="threads"></div>
+              <details id="new-thread-panel" class="workbench-detail" hidden><summary>新建其他邮件沟通</summary></details>
             </section>
             <div id="withdraw-zone" class="danger-zone">
               <p class="danger-zone-copy">危险操作：标记候选人已撤回后将停止该候选人的未派发邮件与待处理评估。</p>
               <button id="withdraw" type="button" class="outline danger">标记候选人已撤回</button>
             </div>
           </aside>
-        </div>
-        <div id="close-job-zone" class="danger-zone">
-          <p class="danger-zone-copy">危险操作：关闭岗位后将立即停止接收新的候选人投递。</p>
-          <button id="close-job" type="button" class="outline danger">关闭岗位</button>
         </div>
         <details id="audit-panel" class="surface workbench-detail audit-panel">
           <summary>操作审计记录</summary>
@@ -339,96 +345,114 @@
   </aside>
   <dialog id="job-dialog" aria-labelledby="dialog-title">
     <form id="job-form">
-      <div class="section-title">
+      <div class="section-title dialog-header">
         <h2 id="dialog-title">新建岗位</h2>
         <button id="close-dialog" type="button" class="outline btn-sm">关闭</button>
       </div>
-      <fieldset>
-        <legend>基本信息</legend>
-        <div class="field-group">
-          <label for="job-form-title">岗位名称</label>
-          <input id="job-form-title" name="title" maxlength="160" required>
-        </div>
-        <div class="field-group">
-          <label for="job-form-jd">岗位描述</label>
-          <textarea id="job-form-jd" name="jd" rows="5" maxlength="16000" required></textarea>
-        </div>
-        <div class="field-group">
-          <label for="job-form-openings">招聘人数</label>
-          <input id="job-form-openings" name="openings" type="number" value="1" min="1" max="1000" required>
-        </div>
-      </fieldset>
-      <fieldset>
-        <legend>薪资范围（选填）</legend>
-        <div class="field-grid">
+      <div class="dialog-body">
+        <fieldset>
+          <legend>基本信息</legend>
           <div class="field-group">
-            <label for="job-form-salary-min">最低薪资（月薪/元）</label>
-            <input id="job-form-salary-min" name="salaryMin" type="number" min="0" max="1000000000" step="any">
+            <label for="job-form-title">岗位名称</label>
+            <input id="job-form-title" name="title" maxlength="160" required>
           </div>
           <div class="field-group">
-            <label for="job-form-salary-max">最高薪资（月薪/元）</label>
-            <input id="job-form-salary-max" name="salaryMax" type="number" min="0" max="1000000000" step="any">
-          </div>
-        </div>
-      </fieldset>
-      <fieldset>
-        <legend>套用规则模板</legend>
-        <label for="job-template">套用模板（替换当前条件和评分维度）</label>
-        <select id="job-template"></select>
-        <button type="button" class="outline btn-sm" id="refresh-templates">刷新模板</button>
-        <button type="button" class="outline btn-sm" id="save-as-template">另存为规则模板</button>
-        <p id="template-status" aria-live="polite"></p>
-        <p id="template-result" aria-live="polite"></p>
-        <details id="template-manager">
-          <summary>规则模板管理</summary>
-          <button type="button" id="new-template">新建规则模板</button>
-          <div id="template-list" class="editor-list"></div>
-        </details>
-      </fieldset>
-      <fieldset>
-        <legend>硬性条件（选填）</legend>
-        <div id="hard-rules" class="editor-list"></div>
-        <button id="add-hard-rule" type="button" class="outline btn-sm">添加硬性条件</button>
-      </fieldset>
-      <fieldset>
-        <legend>软性条件与评分维度</legend>
-        <div class="field-grid">
-          <div class="field-group">
-            <label for="job-form-preferred">软性条件（每行一项）</label>
-            <textarea id="job-form-preferred" name="preferred" rows="2"></textarea>
+            <label for="job-form-jd">岗位描述</label>
+            <textarea id="job-form-jd" name="jd" rows="5" maxlength="16000" required></textarea>
           </div>
           <div class="field-group">
-            <label for="job-form-bonus">加分条件（每行一项）</label>
-            <textarea id="job-form-bonus" name="bonus" rows="2"></textarea>
+            <label for="job-form-openings">招聘人数</label>
+            <input id="job-form-openings" name="openings" type="number" value="1" min="1" max="1000" required>
           </div>
+        </fieldset>
+        <fieldset>
+          <legend>薪资范围（选填）</legend>
+          <div class="field-grid">
+            <div class="field-group">
+              <label for="job-form-salary-min">最低薪资（月薪/元）</label>
+              <input id="job-form-salary-min" name="salaryMin" type="number" min="0" max="1000000000" step="any">
+            </div>
+            <div class="field-group">
+              <label for="job-form-salary-max">最高薪资（月薪/元）</label>
+              <input id="job-form-salary-max" name="salaryMax" type="number" min="0" max="1000000000" step="any">
+            </div>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>套用规则模板</legend>
+          <label for="job-template">套用模板（替换当前条件和评分维度）</label>
+          <select id="job-template"></select>
+          <div class="actions">
+            <button type="button" class="outline btn-sm" id="refresh-templates">刷新模板</button>
+            <button type="button" class="outline btn-sm" id="save-as-template">另存为规则模板</button>
+          </div>
+          <p id="template-status" aria-live="polite"></p>
+          <p id="template-result" aria-live="polite"></p>
+          <details class="workbench-detail" id="template-manager">
+            <summary>规则模板管理</summary>
+            <div class="actions template-manager-actions">
+              <button class="outline btn-sm" type="button" id="new-template">新建规则模板</button>
+            </div>
+            <div id="template-list" class="editor-list"></div>
+          </details>
+        </fieldset>
+        <fieldset>
+          <legend>硬性条件（选填）</legend>
+          <div id="hard-rules" class="editor-list"></div>
+          <button id="add-hard-rule" type="button" class="outline btn-sm">添加硬性条件</button>
+        </fieldset>
+        <fieldset>
+          <legend>软性条件与评分维度</legend>
+          <div class="field-grid">
+            <div class="field-group">
+              <label for="job-form-preferred">软性条件（每行一项）</label>
+              <textarea id="job-form-preferred" name="preferred" rows="2"></textarea>
+            </div>
+            <div class="field-group">
+              <label for="job-form-bonus">加分条件（每行一项）</label>
+              <textarea id="job-form-bonus" name="bonus" rows="2"></textarea>
+            </div>
+          </div>
+          <div id="job-dimensions" class="editor-list"></div>
+          <div class="actions">
+            <button id="equalize-weights" type="button" class="outline btn-sm">平均分配权重</button>
+            <button id="add-dimension" type="button" class="outline btn-sm">添加评分维度</button>
+          </div>
+          <output id="weight-total" class="weight-summary" aria-live="polite"></output>
+          <p id="weight-error" class="notice" role="alert" data-error hidden>评分维度权重合计须为 100%。</p>
+        </fieldset>
+      </div>
+      <div class="dialog-footer-wrap">
+        <p id="job-error" class="notice" role="alert" data-error hidden></p>
+        <div class="dialog-footer">
+          <button id="save-job" type="submit">保存草稿</button>
         </div>
-        <div id="job-dimensions" class="editor-list"></div>
-        <div class="actions">
-          <button id="equalize-weights" type="button" class="outline btn-sm">平均分配权重</button>
-          <button id="add-dimension" type="button" class="outline btn-sm">添加评分维度</button>
-        </div>
-        <output id="weight-total" class="weight-summary" aria-live="polite"></output>
-        <p id="weight-error" class="notice" role="alert" data-error hidden>评分维度权重合计须为 100%。</p>
-      </fieldset>
-      <p id="job-error" class="notice" role="alert" data-error hidden></p>
-      <div class="dialog-footer">
-        <button id="save-job" type="submit">保存草稿</button>
       </div>
     </form>
   </dialog>
   <dialog id="template-dialog" aria-labelledby="template-title">
     <form id="template-form">
-      <h2 id="template-title"></h2>
-      <label for="template-name">模板名称</label>
-      <input id="template-name" maxlength="160" required>
-      <label for="template-description">模板说明（选填）</label>
-      <textarea id="template-description" rows="2" maxlength="2000"></textarea>
-      <div id="template-rules"></div>
-      <div id="template-preview" class="template-preview" hidden></div>
-      <p id="template-error" role="alert" class="notice" data-error hidden></p>
-      <div class="dialog-footer">
-        <button type="button" id="cancel-template" class="outline">取消</button>
-        <button type="submit" id="create-template">保存模板</button>
+      <div class="dialog-header">
+        <h2 id="template-title"></h2>
+      </div>
+      <div class="dialog-body">
+        <div class="field-group">
+          <label for="template-name">模板名称</label>
+          <input id="template-name" maxlength="160" required>
+        </div>
+        <div class="field-group">
+          <label for="template-description">模板说明（选填）</label>
+          <textarea id="template-description" rows="2" maxlength="2000"></textarea>
+        </div>
+        <div id="template-rules"></div>
+        <div id="template-preview" class="template-preview" hidden></div>
+      </div>
+      <div class="dialog-footer-wrap">
+        <p id="template-error" role="alert" class="notice" data-error hidden></p>
+        <div class="dialog-footer">
+          <button type="button" id="cancel-template" class="outline">取消</button>
+          <button type="submit" id="create-template">保存模板</button>
+        </div>
       </div>
     </form>
   </dialog>

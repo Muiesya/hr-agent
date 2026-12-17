@@ -162,7 +162,7 @@ export function onSubmit(form, handler) {
     try {
       await handler(new FormData(form));
     } catch (error) {
-      notice(error.message, true);
+      if (!error?.handled) notice(error.message, true);
     } finally {
       if (button) button.disabled = false;
     }

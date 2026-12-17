@@ -247,8 +247,6 @@
 
 html {
   color-scheme: light;
-  overflow-x: hidden;
-  overflow-x: clip;
 }
 
 html, body {
@@ -264,8 +262,6 @@ html, body {
 }
 
 body {
-  overflow-x: hidden;
-  overflow-x: clip;
 }
 
 h1, h2, h3, h4, p {
@@ -1307,6 +1303,7 @@ legend {
    ========================================================================== */
 
 .status-pill {
+  --tone-border: var(--info-border);
   --tone-bg: var(--info-bg);
   --tone-text: var(--info-text);
   --tone-icon: var(--info-icon);
@@ -1316,7 +1313,7 @@ legend {
   width: fit-content;
   max-width: 100%;
   padding: 2px var(--space-2);
-  border: 1px solid transparent;
+  border: 1px solid var(--tone-border);
   border-radius: var(--radius-pill);
   background: var(--tone-bg);
   color: var(--tone-text);
@@ -1327,18 +1324,21 @@ legend {
 }
 
 .status-pill[data-tone="success"] {
+  --tone-border: var(--success-border);
   --tone-bg: var(--success-bg);
   --tone-text: var(--success-text);
   --tone-icon: var(--success-icon);
 }
 
 .status-pill[data-tone="warning"] {
+  --tone-border: var(--warning-border);
   --tone-bg: var(--warning-bg);
   --tone-text: var(--warning-text);
   --tone-icon: var(--warning-icon);
 }
 
 .status-pill[data-tone="danger"] {
+  --tone-border: var(--danger-border);
   --tone-bg: var(--danger-bg);
   --tone-text: var(--danger-text);
   --tone-icon: var(--danger-icon);
@@ -2270,3 +2270,41 @@ dialog::backdrop {
 .template-preview { padding: var(--space-3); background: var(--info-bg); border-radius: var(--radius-sm); }
 #confirm-dialog { max-width: min(420px, 94vw); }
 #template-error { position: sticky; bottom: var(--density-row); background: var(--bg-surface); }
+
+.masthead-right, .job-list button { display: flex; align-items: center; gap: var(--space-2); }
+.job-list button { justify-content: space-between; }
+.job-nav-title { min-width: 0; overflow-wrap: anywhere; }
+.job-nav-status {
+  flex: none;
+  padding: 2px var(--space-2);
+  background: var(--bg-subtle);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-xs);
+}
+.job-nav-status[data-status="closed"] { background: var(--danger-bg); color: var(--danger-text); }
+.action-menu-danger { border-top: 1px solid var(--danger-border); }
+.action-menu-item > button.danger { color: var(--danger-text); }
+.action-menu-item > button.danger:hover { background: var(--danger-bg); }
+.eval-footnote { margin: 0; font-size: var(--text-xs); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.template-manager-actions { margin-bottom: var(--space-3); }
+fieldset > button, .editor-row > button, .assessment > button, .workbench-detail > button { justify-self: start; }
+#job-dialog[open], #template-dialog[open], #job-form, #template-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0;
+  gap: 0;
+}
+.dialog-header, .dialog-footer-wrap { flex: none; padding: var(--space-4); }
+.dialog-header { border-bottom: 1px solid var(--border-subtle); }
+.dialog-body { display: grid; gap: var(--space-4); overflow-y: auto; padding: var(--space-4); }
+.dialog-footer-wrap { border-top: 1px solid var(--border-subtle); }
+.dialog-footer-wrap .dialog-footer { padding: 0; border: 0; }
+@media (max-width: 768px) {
+  .workspace { align-content: start; min-height: auto; }
+  .masthead-right { white-space: nowrap; }
+  .masthead { gap: var(--space-1); padding-inline: var(--space-2); }
+}
+@media (max-width: 480px) {
+  .masthead-label { display: none; }
+}

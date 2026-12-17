@@ -1,7 +1,30 @@
 import { api, byId, command, node, notice, onSubmit, statusPill, uploadFiles } from "./client.js";
 
-const token = new URLSearchParams(location.hash.slice(1)).get("invite");
-if (location.hash) history.replaceState(null, "", location.pathname);
+let token;
+let initStamp = 0;
+let timer;
+let attempt = 0;
+let inactive = false;
+const delays = [1000, 2000, 3000, 5000, 5000];
+
+function stopReceiptPoll() {
+  clearTimeout(timer);
+}
+
+function scheduleReceiptPoll() {
+  stopReceiptPoll();
+  if (inactive || document.hidden || attempt >= delays.length) return;
+  timer = setTimeout(() => check(true), delays[attempt++]);
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) stopReceiptPoll();
+});
+window.addEventListener("pagehide", () => {
+  inactive = true;
+  stopReceiptPoll();
+});
+window.addEventListener("pageshow", () => { inactive = false; });
 const key = location.pathname.split("/").pop();
 const scope = "/api/v1/public/jobs/" + encodeURIComponent(key);
 const emailPattern = /^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/;
@@ -82,10 +105,17 @@ function renderReceiptMeta(checkedAt) {
 }
 
 async function initialize() {
+  const stamp = ++initStamp;
   const loading = byId("job-loading");
   try {
     if (!token) throw Error("请通过 HR 发送的有效投递链接进入。");
-    job = await api(scope, token);
+    loading.hidden = false;
+    loading.setAttribute("aria-busy", "true");
+    form.hidden = byId("job-info").hidden = true;
+    staged = null;
+    const result = await api(scope, token);
+    if (stamp !== initStamp) return;
+    job = result;
     byId("job-title").textContent = job.title;
     byId("job-description").textContent = job.jd;
     byId("privacy-notice").textContent = job.privacyNotice ||
@@ -93,13 +123,20 @@ async function initialize() {
     byId("job-info").hidden = false;
     byId("apply-form").hidden = false;
     notice("请确认岗位信息并上传简历。", false, "info");
+  } catch (error) {
+    if (stamp === initStamp) notice(error.message, true);
   } finally {
-    loading.setAttribute("aria-busy", "false");
-    loading.hidden = true;
+    if (stamp === initStamp) {
+      loading.setAttribute("aria-busy", "false");
+      loading.hidden = true;
+    }
   }
 }
 
-async function check() {
+async function check(automatic = false) {
+  stopReceiptPoll();
+  if (!automatic) attempt = 0;
+  if (byId("check").disabled || (automatic && (inactive || document.hidden))) return;
   const button = byId("check");
   button.disabled = true;
   try {
@@ -107,6 +144,7 @@ async function check() {
     const state = receiptStates[result.status] || receiptStates.received;
     byId("receipt-status").replaceChildren(statusPill(state.label, state.tone));
     renderReceiptMeta(new Date());
+    if (result.status === "processing") scheduleReceiptPoll();
   } catch (error) {
     notice(error.message, true);
   } finally {
@@ -142,5 +180,14 @@ onSubmit(form, async (data) => {
   notice("投递已提交。", false, "success");
   await check();
 });
-byId("check").addEventListener("click", check);
-initialize().catch((error) => notice(error.message, true));
+byId("check").addEventListener("click", () => check());
+
+function readInviteFromHash() {
+  const invite = new URLSearchParams(location.hash.slice(1)).get("invite");
+  if (location.hash) history.replaceState(null, "", location.pathname);
+  if (receipt || (initStamp && !invite) || form.querySelector("button[type=submit]").disabled) return;
+  token = invite;
+  initialize();
+}
+window.addEventListener("hashchange", readInviteFromHash);
+readInviteFromHash();

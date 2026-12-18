@@ -1412,6 +1412,20 @@ def test_browser_editor_layout_and_expired_submit(prepared_app, mail_app):
                         header.getBoundingClientRect().top === top && footer.getBoundingClientRect().bottom === bottom;
                 }""")
             loc("#cancel-template").click()
+            expect(loc("#template-rules")).to_have_count(0)
+            loc("#job-form-title").fill("测试")
+            loc("#job-form-jd").fill("测试")
+            page.get_by_label("硬性技能").fill("SQL")
+            # Reopen before the previous dialog's queued close event can fire.
+            loc("#close-dialog").click()
+            loc("#confirm-cancel").evaluate("""button => {
+                button.click();
+                document.querySelector('#job-dialog').dispatchEvent(new Event('cancel', {cancelable: true}));
+            }""")
+            expect(loc("#confirm-dialog")).to_be_visible()
+            loc("#confirm-ok").click()
+            expect(loc("#job-dialog")).to_be_hidden()
+            loc("#new-job").click()
             loc("#job-form-title").fill("测试")
             loc("#job-form-jd").fill("测试")
             page.get_by_label("硬性技能").fill("SQL")

@@ -1101,6 +1101,8 @@ byId("logout").addEventListener("click", async (event) => {
 function resetWorkbench() {
   stopPolling();
   closeEvidence(false);
+  if (byId("confirm-dialog").open) finishConfirm(false);
+  if (templateDialog.open) closeTemplate();
   for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
   if (session) session.csrfToken = undefined;
   session = null;
@@ -1267,11 +1269,11 @@ for (const id of ["hard-rules", "job-dimensions"]) {
   templateRules.append(group);
 }
 
-templateDialog.addEventListener("close", () => {
-  if (templateDialog.open) return;
+function closeTemplate() {
+  templateDialog.close();
   templateForm.reset();
   templateRules.remove();
-});
+}
 
 function openTemplate(copy) {
   const preview = byId("template-preview");
@@ -1314,9 +1316,10 @@ function openTemplate(copy) {
 
 byId("new-template").addEventListener("click", () => openTemplate(false));
 byId("save-as-template").addEventListener("click", () => openTemplate(true));
-byId("cancel-template").addEventListener("click", () => templateDialog.close());
+byId("cancel-template").addEventListener("click", closeTemplate);
 templateDialog.addEventListener("cancel", (event) => {
-  if (byId("create-template").disabled) event.preventDefault();
+  event.preventDefault();
+  if (!byId("create-template").disabled) closeTemplate();
 });
 templateForm.addEventListener("input", () => updateWeight("template-"));
 onSubmit(templateForm, async (values) => {
@@ -1338,7 +1341,7 @@ onSubmit(templateForm, async (values) => {
     await post(state.connection, state.connection.root + "/job-rule-templates", { name, description, ...rules });
     if (editor !== state || session !== state.connection) return;
     if (templateRules.hidden) state.rulesDirty = false;
-    templateDialog.close();
+    closeTemplate();
     templateResult.textContent = "模板已保存。";
     await loadTemplates(state);
   } catch (error) {
@@ -1383,14 +1386,35 @@ async function loadTemplates(state) {
 }
 
 byId("refresh-templates").addEventListener("click", () => loadTemplates(editor));
+// A queued close event can arrive after this shared dialog has reopened.
+// Settle each request synchronously at the action that closes it.
+let resolveConfirm;
+function finishConfirm(confirmed) {
+  const resolve = resolveConfirm;
+  resolveConfirm = null;
+  byId("confirm-dialog").close();
+  resolve?.(confirmed);
+}
+
+byId("confirm-dialog").addEventListener("submit", (event) => {
+  event.preventDefault();
+  finishConfirm(event.submitter === byId("confirm-ok"));
+});
+byId("confirm-dialog").addEventListener("cancel", (event) => {
+  event.preventDefault();
+  finishConfirm(false);
+});
+
 function openConfirm(title, message, confirmLabel) {
   const dialog = byId("confirm-dialog");
+  if (dialog.open) return Promise.resolve(false);
   byId("confirm-title").textContent = title;
   byId("confirm-message").textContent = message;
   byId("confirm-ok").textContent = confirmLabel;
-  dialog.returnValue = "";
-  dialog.showModal();
-  return new Promise((resolve) => dialog.addEventListener("close", () => resolve(dialog.returnValue === "ok"), { once: true }));
+  return new Promise((resolve) => {
+    resolveConfirm = resolve;
+    dialog.showModal();
+  });
 }
 
 templateSelect.addEventListener("change", async () => {

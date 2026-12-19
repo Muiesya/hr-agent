@@ -1,34 +1,16 @@
 import { api, byId, command, node, notice, onSubmit, statusPill, uploadFiles } from "./client.js";
 import { publicJobApplicationsPath, publicJobPath } from "./api.js";
 import { receiptStates } from "./domain.js";
+import { createBackoffPoller } from "./polling.js";
 
 let token;
 let initStamp = 0;
-let timer;
-let attempt = 0;
-let inactive = false;
-let receiptProcessing = false;
-const delays = [1000, 2000, 3000, 5000, 5000];
-
-function stopReceiptPoll() {
-  clearTimeout(timer);
-}
-
-function scheduleReceiptPoll() {
-  stopReceiptPoll();
-  if (inactive || document.hidden || attempt >= delays.length) return;
-  timer = setTimeout(() => check(true), delays[attempt]);
-}
-
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden) stopReceiptPoll();
-  else if (receipt && receiptProcessing) scheduleReceiptPoll();
+const receiptPoller = createBackoffPoller({
+  delays: [1000, 2000, 3000, 5000, 5000],
+  timeoutMs: 0,
+  abortOnHide: false,
+  pauseOnPageHide: true,
 });
-window.addEventListener("pagehide", () => {
-  inactive = true;
-  stopReceiptPoll();
-});
-window.addEventListener("pageshow", () => { inactive = false; });
 const key = location.pathname.split("/").pop();
 const scope = publicJobPath(key);
 const emailPattern = /^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/;
@@ -132,26 +114,25 @@ async function initialize() {
   }
 }
 
-async function check(automatic = false) {
-  stopReceiptPoll();
-  if (!automatic) attempt = 0;
-  if (byId("check").disabled || (automatic && (inactive || document.hidden))) return;
-  if (automatic) attempt++;
-  receiptProcessing = false;
+async function check() {
   const button = byId("check");
-  button.disabled = true;
-  try {
-    const result = await api(receipt.statusUrl, receipt.statusToken);
-    const state = receiptStates[result.status] || receiptStates.received;
-    byId("receipt-status").replaceChildren(statusPill(state.label, state.tone));
-    renderReceiptMeta(new Date());
-    receiptProcessing = result.status === "processing";
-    if (receiptProcessing) scheduleReceiptPoll();
-  } catch (error) {
-    notice(error.message, true);
-  } finally {
-    button.disabled = false;
-  }
+  if (button.disabled) return;
+  await receiptPoller.start(async () => {
+    if (button.disabled) return false;
+    button.disabled = true;
+    try {
+      const result = await api(receipt.statusUrl, receipt.statusToken);
+      const state = receiptStates[result.status] || receiptStates.received;
+      byId("receipt-status").replaceChildren(statusPill(state.label, state.tone));
+      renderReceiptMeta(new Date());
+      return result.status === "processing";
+    } catch (error) {
+      notice(error.message, true);
+      return false;
+    } finally {
+      button.disabled = false;
+    }
+  }, { immediate: true, isValid: () => Boolean(receipt) });
 }
 
 const form = byId("apply-form");

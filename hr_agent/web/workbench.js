@@ -1,4 +1,5 @@
 import { api, byId, formatTraceId, node, notice, onSubmit, skeletonStack, statusPill, svgIcon, uploadFiles } from "./client.js";
+import { createPollRegistry } from "./polling.js";
 import {
   AUTH_LOGOUT_PATH,
   AUTH_SESSION_PATH,
@@ -113,84 +114,57 @@ const { authenticated, request, post } = createWorkbenchClient({
   },
 });
 
-const polls = new Map();
+const pollRegistry = createPollRegistry({
+  pollerOptions: { baseMs: 500, maxMs: 5000, maxAttempts: 30, timeoutMs: 15000, abortOnHide: true },
+});
 
 function stopPoll(kind) {
-  const poll = polls.get(kind);
-  if (!poll) return;
-  polls.delete(kind);
-  clearTimeout(poll.timer);
-  poll.controller?.abort();
+  pollRegistry.stop(kind);
 }
 
 function stopPolling() {
-  for (const kind of polls.keys()) stopPoll(kind);
+  pollRegistry.stopAll();
 }
 
-window.addEventListener("pagehide", stopPolling);
-document.addEventListener("visibilitychange", () => {
-  for (const poll of polls.values()) {
-    clearTimeout(poll.timer);
-    if (document.hidden) poll.controller?.abort();
-    else poll.schedule?.();
-  }
-});
-
 function beginPoll(kind, work, onProgress) {
-  stopPoll(kind);
-  const poll = { attempts: 0 };
-  polls.set(kind, poll);
-  const current = () => polls.get(kind) === poll && job === work;
+  const channel = pollRegistry.claim(kind);
+  const poll = { usedFallback: false, emptyChecks: 0 };
   return (path, terminal, finish, fallback) => {
-    if (!current()) return;
+    if (!channel.isOwned() || job !== work) return;
     notice(kind + "已提交，正在等待处理。");
-    poll.schedule = () => {
-      if (!current() || document.hidden || poll.controller) return;
-      if (poll.attempts >= 30) {
-        stopPoll(kind);
-        notice(kind + "等待超时，请稍后刷新查看。", true);
-        return;
-      }
-      poll.timer = setTimeout(check, Math.min(500 * 2 ** poll.attempts, 5000));
-    };
-    async function check() {
-      if (!current() || document.hidden) return;
-      poll.attempts++;
-      poll.controller = new AbortController();
+    let currentPath = path;
+    let fallbackPath = fallback;
+    channel.start(async ({ signal, isCurrent }) => {
       let result;
       try {
-        const signal = AbortSignal.any([poll.controller.signal, AbortSignal.timeout(15000)]);
-        result = await request(work.session, path, { signal });
+        result = await request(work.session, currentPath, { signal });
       } catch (error) {
-        if (!current()) return;
-        if (error.status === 404 && fallback) {
+        if (!isCurrent()) return false;
+        if (error.status === 404 && fallbackPath) {
           notice("自动筛选状态暂不可用，请稍后手动刷新。");
           poll.usedFallback = true;
-          path = fallback;
-          fallback = null;
+          currentPath = fallbackPath;
+          fallbackPath = null;
         } else if (error.status === 401 || error.status === 404) {
-          stopPoll(kind);
           notice(kind + (error.status === 401 ? "查询授权失效，请重新连接。" : "记录不存在或无权查看。"), true);
-          return;
+          return false;
         }
-      } finally {
-        poll.controller = null;
       }
-      if (!current()) return;
+      if (!isCurrent()) return false;
       if (!result || !terminal(result, poll)) {
         if (result) onProgress?.(result, poll);
-        return poll.schedule();
+        return true;
       }
-      poll.schedule = null;
       try {
-        await finish(result, current, poll.usedFallback);
+        await finish(result, isCurrent, poll.usedFallback);
       } catch (error) {
-        if (current() && !error?.handled) notice(error.message, true);
-      } finally {
-        if (current()) stopPoll(kind);
+        if (isCurrent() && !error?.handled) notice(error.message, true);
       }
-    }
-    poll.schedule();
+      return false;
+    }, {
+      isValid: () => job === work,
+      onTimeout: () => notice(kind + "等待超时，请稍后刷新查看。", true),
+    });
   };
 }
 

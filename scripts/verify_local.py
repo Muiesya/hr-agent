@@ -43,6 +43,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--migrate", action="store_true",
                         help="migrate the fresh database in HR_AGENT_TEST_DSN and check invariants")
+    parser.add_argument("--browser", action="store_true",
+                        help="run the Playwright browser suite with HR_AGENT_RUN_BROWSER=1")
     for option in ("--role", "--admin-role", "--erasure-role"):
         parser.add_argument(option, help="existing restricted login for the corresponding migration grants")
     args = parser.parse_args(argv)
@@ -50,6 +52,7 @@ def main(argv=None):
         parser.error("role options require --migrate")
 
     run_step("Python compilation", "-m", "compileall", "-q", "hr_agent", "tests")
+    run_step("frontend static checks", "scripts/check_frontend_static.py")
     if args.migrate:
         test_dsn = os.getenv("HR_AGENT_TEST_DSN")
         if not test_dsn:
@@ -61,7 +64,12 @@ def main(argv=None):
                 role_args.extend((option, role))
         run_step("test database migration and invariants", "-m", "hr_agent.migrate", "--check-invariants", *role_args,
                  env={**os.environ, "HR_AGENT_ADMIN_DSN": test_dsn})
-    run_step("pytest", "-m", "pytest", "-q", "-rs", "--strict-markers")
+    browser_test = "tests/test_browser_workbench.py"
+    pytest_args = ("-m", "pytest", "-q", "-rs", "--strict-markers")
+    browser_exclusion = ("--ignore", browser_test) if args.browser else ()
+    run_step("pytest", *pytest_args, *browser_exclusion)
+    if args.browser:
+        run_step("browser tests", *pytest_args, browser_test, env={**os.environ, "HR_AGENT_RUN_BROWSER": "1"})
 
     concurrency_dsn = os.getenv("HR_AGENT_CONCURRENCY_DSN")
     if concurrency_dsn or os.getenv("PGDATABASE"):

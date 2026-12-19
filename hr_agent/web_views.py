@@ -1,9 +1,13 @@
 """Same-origin browser entry points."""
 
+import re
+from functools import lru_cache
+from hashlib import sha256
 from pathlib import Path
 
-from fastapi.responses import FileResponse
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import QueryParams
 
 WEB = Path(__file__).resolve().parent / "web"
 HEADERS = {
@@ -12,15 +16,53 @@ HEADERS = {
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
 }
+ASSET_REFERENCE = re.compile(r"""\b(?:href|src)\s*=\s*["']/assets/([\w./-]+)(?=["'])""")
+IMMUTABLE = "public, max-age=31536000, immutable"
+
+
+@lru_cache(maxsize=128)
+def _content_version(path, mtime_ns, ctime_ns, size):
+    # File metadata invalidates the cached digest when an asset changes.
+    return sha256(path.read_bytes()).hexdigest()[:12]
+
+
+def asset_version(path, stat_result):
+    return _content_version(path, stat_result.st_mtime_ns, stat_result.st_ctime_ns, stat_result.st_size)
+
+
+def render_page(template, directory):
+    def version_reference(match):
+        path = (directory / match[1]).resolve()
+        return f"{match[0]}?v={asset_version(path, path.stat())}"
+
+    markup = (directory / template).read_text(encoding="utf-8")
+    return HTMLResponse(ASSET_REFERENCE.sub(version_reference, markup), headers=HEADERS)
+
+
+class VersionedAssets(StaticFiles):
+    def file_response(self, full_path, stat_result, scope, status_code=200):
+        response = super().file_response(full_path, stat_result, scope, status_code)
+        path = Path(full_path)
+        if path.suffix.lower() == ".html":
+            response.headers.update(HEADERS)
+        else:
+            versions = QueryParams(scope.get("query_string", b"")).getlist("v")
+            response.headers["Cache-Control"] = (
+                IMMUTABLE if len(versions) == 1 and versions[0] == asset_version(path, stat_result) else "no-cache"
+            )
+        # GZipMiddleware adds this when it sees a compressible body.
+        if response.status_code == 304 or scope["method"] == "HEAD":
+            response.headers.add_vary_header("Accept-Encoding")
+        return response
 
 
 def install_web(app):
-    app.mount("/assets", StaticFiles(directory=WEB), name="assets")
+    app.mount("/assets", VersionedAssets(directory=WEB), name="assets")
 
     @app.get("/", include_in_schema=False)
     def workbench():
-        return FileResponse(WEB / "workbench.html", headers=HEADERS)
+        return render_page("workbench.html", WEB)
 
     @app.get("/apply/{public_job_key}", include_in_schema=False)
     def application_form(public_job_key: str):
-        return FileResponse(WEB / "apply.html", headers=HEADERS)
+        return render_page("apply.html", WEB)

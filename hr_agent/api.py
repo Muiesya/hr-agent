@@ -9,6 +9,8 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.datastructures import Headers
+from starlette.middleware.gzip import GZipMiddleware
 
 from .ingest import IntakeError
 from .resume import MAX_BYTES
@@ -72,6 +74,15 @@ def request_error(code, http_status):
     )
 
 
+class RangeAwareGZipMiddleware(GZipMiddleware):
+    async def __call__(self, scope, receive, send):
+        # FileResponse calculates byte ranges for the original representation.
+        if scope["type"] == "http" and "range" in Headers(scope=scope):
+            await self.app(scope, receive, send)
+            return
+        await super().__call__(scope, receive, send)
+
+
 def create_app(service, tokens, evaluation=None, routing=None, hr_review=None, communications=None, jobs=None, *, erasure=None, admin=None,
                auto_pipeline=None, sessions=None):
     @asynccontextmanager
@@ -83,6 +94,7 @@ def create_app(service, tokens, evaluation=None, routing=None, hr_review=None, c
             auto_pipeline.stop()
 
     app = FastAPI(title="HR Agent Intake", lifespan=lifespan if auto_pipeline is not None else None)
+    app.add_middleware(RangeAwareGZipMiddleware, minimum_size=1024)
     hr_scope = "/api/v1/organizations/{org_id}/jobs/{job_id}"
     public_scope = "/api/v1/public/jobs/{public_job_key}"
 

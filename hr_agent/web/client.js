@@ -1,20 +1,39 @@
 const messages = {
   authentication_required: "凭证已失效，请重新连接。",
+  operation_forbidden: "当前会话安全校验未通过，请刷新页面或重新登录后重试。",
   resource_not_found: "没有找到可访问的记录。",
   stale_version: "记录已更新。请刷新后重试。",
   invalid_transition: "当前状态不允许执行这项操作。",
   unsupported_format: "请选择 PDF 或 DOCX 简历。",
   file_too_large: "文件超过 10 MB。",
+  upload_expired: "上传会话已过期，请重新选择文件上传。",
+  upload_manifest_mismatch: "上传文件清单与实际内容不一致，请重新上传。",
+  upload_size_mismatch: "上传文件大小与声明不一致，请重新上传。",
   evaluation_config_required: "至少配置一项评分维度后才能发布。",
+  evaluation_config_limit: "岗位条件或评分维度数量超过 100 项上限，请精简后再试。",
   manual_review_required: "请先核实材料并按需重评，确认评估获认可且申请已进入「资料齐备·待决定」队列后再推进。",
   stale_privacy_notice: "资料处理说明已更新，请重新打开投递链接。",
   invalid_request: "请检查填写内容后重试。",
   idempotency_conflict: "此操作已使用不同的参数提交。请刷新后重试。",
   evidence_unavailable: "原始证据已不可用。",
+  unprocessable_evidence: "所选评分项与原始证据不匹配，请刷新后重试。",
   no_missing_evidence: "当前没有需要补充的证据。",
   key_evidence_missing: "仍缺少关键证据，无法转入「资料齐备·待决定」队列。",
+  recommendation_batch_limit: "单次推荐候选人数超过 500 人上限，请先处理部分候选人后再试。",
   approval_already_recorded: "此版本已有审批结果。请刷新后查看。",
+  dispatch_not_authorized: "草稿尚未获得发送批准，请先审批后再执行。",
+  invalid_candidate_alias: "候选人关联记录异常，请刷新后重试。",
+  reply_needs_matching: "回信无法唯一匹配已发送记录，请手动核对邮件会话。",
+  communication_account_exists: "该发件账号已存在，请勿重复创建。",
+  retention_candidate_ineligible: "该候选人当前不符合数据清理条件。",
+  invalid_signature: "请求签名校验失败，请检查签名配置后重试。",
 };
+
+export function formatTraceId(requestId) {
+  if (typeof requestId !== "string") return "";
+  const trimmed = requestId.trim();
+  return /^[A-Za-z0-9._-]+$/.test(trimmed) ? trimmed.slice(0, 8) : "";
+}
 
 export const byId = (id) => document.getElementById(id);
 export const command = () => crypto.randomUUID();
@@ -116,9 +135,20 @@ export async function api(path, token, { method = "GET", data, key, contentType,
   });
   if (!response.ok) {
     const result = await response.json().catch(() => ({}));
-    const code = result.error?.code;
-    const error = Error(Object.hasOwn(messages, code) ? messages[code] : "操作未完成，请刷新或稍后重试。");
+    const detail = result && typeof result.error === "object" && result.error !== null ? result.error : null;
+    const code = typeof detail?.code === "string" ? detail.code : undefined;
+    const requestId = typeof detail?.requestId === "string" ? detail.requestId : undefined;
+    const retryable = typeof detail?.retryable === "boolean" ? detail.retryable : undefined;
+    const trace = formatTraceId(requestId);
+    const known = code !== undefined && Object.hasOwn(messages, code);
+    const message = known
+      ? messages[code]
+      : "操作未完成，请刷新或稍后重试。" + (trace ? "（追踪号 " + trace + "）" : "");
+    const error = Error(message);
     error.status = response.status;
+    error.code = code;
+    error.requestId = requestId;
+    error.retryable = retryable;
     throw error;
   }
   if (response.status === 204) return null;

@@ -1438,3 +1438,259 @@ def test_browser_editor_layout_and_expired_submit(prepared_app, mail_app):
             assert problems == [f"401 {expired.value.url}"]
         finally:
             browser.close()
+
+
+@pytest.mark.skipif(os.environ.get("HR_AGENT_RUN_BROWSER") != "1", reason="set HR_AGENT_RUN_BROWSER=1")
+def test_browser_frontend_diagnostics_and_request_budgets(prepared_app):
+    from playwright.sync_api import expect, sync_playwright
+
+    app, intake, org, token = prepared_app
+    with serve(app) as url, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=os.getenv("HR_AGENT_BROWSER_EXECUTABLE"))
+        try:
+            page = browser.new_page(viewport={"width": 1440, "height": 950})
+            problems = []
+            monitor_browser(page, problems)
+            workbench = Workbench(page, url)
+            workbench.connect(org, token)
+            workbench.create_draft("预算岗位甲")
+            expect(page.locator("#candidate-list")).to_have_attribute("aria-busy", "false")
+            workbench.create_invite("预算岗位乙")
+            expect(page.locator("#candidate-list")).to_have_attribute("aria-busy", "false")
+            page.locator("#upload-resumes").set_input_files([
+                {
+                    "name": "alice.docx",
+                    "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    "buffer": make_docx(["Name: Budget Alice", "Email: alice@example.invalid", "Skills", "Python"]),
+                },
+                {
+                    "name": "bob.docx",
+                    "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    "buffer": make_docx(["Name: Budget Bob", "Email: bob@example.invalid", "Skills", "Python"]),
+                },
+            ])
+            with page.expect_response(lambda reply: reply.url.endswith("/imports")) as imported:
+                page.get_by_role("button", name="上传", exact=True).click()
+            batch_id = imported.value.json()["id"]
+            intake.process_batch(org, int(batch_id))
+            expect(page.locator("#status")).to_contain_text("简历处理完成", timeout=20000)
+            expect(page.locator("#candidate-list")).to_contain_text("Budget Alice")
+            expect(page.locator("#candidate-list")).to_contain_text("Budget Bob")
+            expect(page.locator("#candidate-list")).to_have_attribute("aria-busy", "false")
+
+            captured = []
+            page.on("request", lambda req: captured.append((req.method, req.url)) if "/api/v1/" in req.url else None)
+
+            # Switching jobs updates aria-current locally without re-fetching /jobs and stays within <= 3 requests.
+            page.get_by_role("button", name=re.compile(r"^预算岗位甲")).click()
+            expect(page.get_by_role("heading", name="预算岗位甲")).to_be_visible()
+            expect(page.locator("#jobs [aria-current=true]")).to_contain_text("预算岗位甲")
+            expect(page.locator("#candidate-list")).to_have_attribute("aria-busy", "false")
+            assert not any(req_url.endswith("/jobs") for _, req_url in captured), captured
+            assert len(captured) <= 3, captured
+
+            captured.clear()
+            page.get_by_role("button", name="预算岗位乙", exact=True).click()
+            expect(page.get_by_role("heading", name="预算岗位乙")).to_be_visible()
+            expect(page.locator("#jobs [aria-current=true]")).to_contain_text("预算岗位乙")
+            expect(page.locator("#candidate-list")).to_contain_text("Budget Alice")
+            expect(page.locator("#candidate-list")).to_have_attribute("aria-busy", "false")
+            assert not any(req_url.endswith("/jobs") for _, req_url in captured), captured
+            assert len(captured) <= 3, captured
+
+            # Switching route chips with unchanged status reuses route counts without 4x limit=100 fan-out.
+            routes = page.get_by_role("group", name="队列筛选")
+            expect(routes.locator('button[value=""] .filter-count')).to_have_text("2")
+            captured.clear()
+            for label in ("资料齐备·待决定", "待补材料", "硬条件/冲突待核实", "全部"):
+                with page.expect_response(lambda r: "/applications?" in r.url):
+                    routes.get_by_role("button", name=label, exact=True).click()
+                expect(routes.get_by_role("button", name=label, exact=True)).to_have_attribute("aria-pressed", "true")
+                expect(page.locator("#candidate-list")).to_have_attribute("aria-busy", "false")
+            assert not any("limit=100" in req_url for _, req_url in captured), captured
+            assert len(captured) == 4, captured
+            expect(routes.locator('button[value=""] .filter-count')).to_have_text("2")
+
+            # Switching candidates within the same job caches /communication-accounts per job.
+            captured.clear()
+            for name in ("Budget Alice", "Budget Bob", "Budget Alice"):
+                page.get_by_role("button", name=re.compile(name)).click()
+                expect(page.locator("#candidate-name")).to_have_text(name)
+                expect(page.locator("#candidate-panel")).to_have_attribute("aria-busy", "false")
+            account_calls = [req_url for _, req_url in captured if req_url.endswith("/communication-accounts")]
+            assert len(account_calls) == 1, account_calls
+
+            # Pagination in routing history and verification list appends incrementally without replacing prior nodes.
+            page.route(
+                "**/routing-decisions",
+                lambda route: route.fulfill(json={
+                    "current": {"id": "10", "runId": "1", "route": "hr_review"},
+                    "version": 1,
+                    "items": [{"id": "10", "route": "hr_review", "reason": "key_evidence_sufficient",
+                               "reviewerId": None, "createdAt": "2026-12-18T10:00:00+00:00"}],
+                    "nextCursor": "r2",
+                }),
+                times=1,
+            )
+            page.route(
+                "**/routing-decisions?cursor=r2",
+                lambda route: route.fulfill(json={
+                    "items": [{"id": "9", "route": "needs_info", "reason": "key_evidence_missing",
+                               "reviewerId": "1", "createdAt": "2026-12-18T09:00:00+00:00"}],
+                    "nextCursor": None,
+                }),
+                times=1,
+            )
+            page.route(
+                "**/verification-requests",
+                lambda route: route.fulfill(json={
+                    "items": [{"id": "20", "question": "验证问题一", "status": "answered",
+                               "responses": [{"round": 1}], "resolution": None}],
+                    "nextCursor": "v2",
+                }),
+                times=1,
+            )
+            page.route(
+                "**/verification-requests?cursor=v2",
+                lambda route: route.fulfill(json={
+                    "items": [{"id": "19", "question": "验证问题二", "status": "pending",
+                               "responses": [], "resolution": None}],
+                    "nextCursor": None,
+                }),
+                times=1,
+            )
+            page.get_by_role("button", name=re.compile("Budget Bob")).click()
+            expect(page.locator("#candidate-name")).to_have_text("Budget Bob")
+            expect(page.locator("#candidate-panel")).to_have_attribute("aria-busy", "false")
+            page.locator("#routing-panel summary").click()
+            page.locator("#routing-history li").first.evaluate("el => el.dataset.sentinel = 'kept'")
+            page.locator("#more-routes").click()
+            expect(page.locator("#routing-history li")).to_have_count(2)
+            expect(page.locator("#routing-history li").first).to_have_attribute("data-sentinel", "kept")
+            expect(page.locator("#more-routes")).to_be_hidden()
+
+            page.locator("#verification-panel summary").click()
+            page.locator("#verification-list li").first.evaluate("el => el.dataset.sentinel = 'kept'")
+            page.locator("#more-questions").click()
+            expect(page.locator("#verification-list li")).to_have_count(2)
+            expect(page.locator("#verification-list li").first).to_have_attribute("data-sentinel", "kept")
+            expect(page.locator("#verification-list li").nth(1)).to_contain_text("验证问题二")
+            expect(page.locator("#verification-list li").nth(1).get_by_role("button", name="标记拒绝测试")).to_be_visible()
+            expect(page.locator("#more-questions")).to_be_hidden()
+
+            # Typing in non-weight fields does not trigger updateWeight() recomputation.
+            page.locator("#new-job").click()
+            expect(page.locator("#job-dialog")).to_be_visible()
+            expect(page.locator("#template-status")).to_contain_text("暂无可用模板")
+            page.locator("#weight-total").evaluate("""el => {
+                window.weightMutations = 0;
+                window.weightObserver = new MutationObserver(() => { window.weightMutations += 1; });
+                window.weightObserver.observe(el, { childList: true, characterData: true, subtree: true });
+            }""")
+            page.locator("#job-form-title").fill("非权重输入性能校验")
+            page.locator("#job-form-jd").fill("这是一段较长的岗位描述。" * 40)
+            page.locator('#hard-rules [data-field="description"]').fill("Python")
+            page.locator('#job-dimensions [data-field="name"]').fill("工程能力")
+            assert page.evaluate("window.weightMutations") == 0
+            page.locator('#job-dimensions [data-field="weight"]').fill("80")
+            assert page.evaluate("window.weightMutations") > 0
+            expect(page.locator("#weight-total")).to_contain_text("80%")
+            expect(page.locator("#save-job")).to_be_disabled()
+            page.evaluate("window.weightObserver?.disconnect()")
+            page.locator("#close-dialog").click()
+            page.locator("#confirm-ok").click()
+            expect(page.locator("#job-dialog")).to_be_hidden()
+
+            # Newly mapped error code (403 operation_forbidden) and unknown error code with requestId.
+            page.route(
+                "**/recommendations",
+                lambda route: route.fulfill(
+                    status=403,
+                    json={"error": {"code": "operation_forbidden", "message": "operation forbidden",
+                                    "requestId": "abcd1234ef567890", "retryable": False}},
+                ),
+                times=1,
+            )
+            with page.expect_response("**/recommendations") as forbidden:
+                page.locator("#recommend").click()
+            assert forbidden.value.status == 403
+            expect(page.locator("#workflow-error")).to_have_text("当前会话安全校验未通过，请刷新页面或重新登录后重试。")
+            assert problems == [f"403 {forbidden.value.url}"]
+            problems.clear()
+
+            page.route(
+                "**/recommendations",
+                lambda route: route.fulfill(
+                    status=500,
+                    json={"error": {"code": "unexpected_gateway_fault", "message": "unexpected gateway fault",
+                                    "requestId": "9f8e7d6c5b4a3210", "retryable": True}},
+                ),
+                times=1,
+            )
+            with page.expect_response("**/recommendations") as unknown_err:
+                page.locator("#recommend").click()
+            assert unknown_err.value.status == 500
+            expect(page.locator("#workflow-error")).to_have_text("操作未完成，请刷新或稍后重试。（追踪号 9f8e7d6c）")
+            assert problems == [f"500 {unknown_err.value.url}"]
+            problems.clear()
+
+            # loadTemplates emits diagnostic warning and displays trace ID instead of silently swallowing errors.
+            warnings = []
+            page.on("console", lambda event: warnings.append(event.text) if event.type == "warning" else None)
+            page.route(
+                "**/job-rule-templates?*",
+                lambda route: route.fulfill(
+                    status=503,
+                    json={"error": {"code": "upstream_unavailable", "message": "upstream unavailable",
+                                    "requestId": "1234abcd5678ef90", "retryable": True}},
+                ),
+                times=1,
+            )
+            with page.expect_response("**/job-rule-templates?*") as tpl_err:
+                page.locator("#new-job").click()
+            assert tpl_err.value.status == 503
+            expect(page.locator("#template-status")).to_contain_text("模板加载失败")
+            expect(page.locator("#template-status")).to_contain_text("追踪号 1234abcd")
+            assert any("模板加载失败" in text for text in warnings), warnings
+            assert problems == [f"503 {tpl_err.value.url}"]
+            problems.clear()
+            page.locator("#close-dialog").click()
+            expect(page.locator("#job-dialog")).to_be_hidden()
+
+            # api() preserves code, requestId, retryable on thrown Error objects.
+            page.route(
+                "**/api/v1/diagnostic-probe",
+                lambda route: route.fulfill(
+                    status=422,
+                    json={"error": {"code": "evaluation_config_limit", "message": "evaluation config limit",
+                                    "requestId": "feedface12345678", "retryable": False}},
+                ),
+                times=1,
+            )
+            probe = page.evaluate("""async () => {
+                const { api } = await import('/assets/client.js');
+                try {
+                    await api('/api/v1/diagnostic-probe');
+                    return null;
+                } catch (error) {
+                    return {
+                        message: error.message,
+                        status: error.status,
+                        code: error.code,
+                        requestId: error.requestId,
+                        retryable: error.retryable,
+                    };
+                }
+            }""")
+            assert probe == {
+                "message": "岗位条件或评分维度数量超过 100 项上限，请精简后再试。",
+                "status": 422,
+                "code": "evaluation_config_limit",
+                "requestId": "feedface12345678",
+                "retryable": False,
+            }
+            assert problems == [f"422 {url}/api/v1/diagnostic-probe"]
+            problems.clear()
+            assert not problems, problems
+        finally:
+            browser.close()

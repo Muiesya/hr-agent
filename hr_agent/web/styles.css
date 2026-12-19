@@ -2104,11 +2104,18 @@ dialog::backdrop {
 
 @media (max-width: 768px) {
   .masthead {
-    padding-inline: var(--space-4);
+    gap: var(--space-1);
+    padding-inline: var(--space-2);
+  }
+
+  .masthead-right {
+    white-space: nowrap;
   }
 
   .workspace {
     grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    min-height: auto;
   }
 
   .sidebar {
@@ -2217,6 +2224,10 @@ dialog::backdrop {
 }
 
 @media (max-width: 480px) {
+  .masthead-label {
+    display: none;
+  }
+
   .field-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -2299,11 +2310,3 @@ fieldset > button, .editor-row > button, .assessment > button, .workbench-detail
 .dialog-body { display: grid; gap: var(--space-4); overflow-y: auto; padding: var(--space-4); }
 .dialog-footer-wrap { border-top: 1px solid var(--border-subtle); }
 .dialog-footer-wrap .dialog-footer { padding: 0; border: 0; }
-@media (max-width: 768px) {
-  .workspace { align-content: start; min-height: auto; }
-  .masthead-right { white-space: nowrap; }
-  .masthead { gap: var(--space-1); padding-inline: var(--space-2); }
-}
-@media (max-width: 480px) {
-  .masthead-label { display: none; }
-}

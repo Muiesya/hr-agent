@@ -83,6 +83,23 @@ def test_asset_cache_policy_and_etag_revalidation(client):
     assert client.get("/assets/workbench.html").headers["Cache-Control"] == "no-store"
 
 
+@pytest.mark.parametrize("name", ["client.js", "domain.js", "api.js", "polling.js", "rule-editor.js"])
+def test_esm_submodules_serve_with_no_cache_and_etag_304(client, name):
+    content = (web_views.WEB / name).read_bytes()
+    response = client.get(f"/assets/{name}", headers={"Accept-Encoding": "gzip"})
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-cache"
+    assert response.content == content
+    revalidated = client.get(
+        f"/assets/{name}",
+        headers={"Accept-Encoding": "gzip", "If-None-Match": response.headers["ETag"]},
+    )
+    assert revalidated.status_code == 304
+    assert revalidated.headers["Cache-Control"] == "no-cache"
+    assert revalidated.headers["Vary"] == "Accept-Encoding"
+    assert revalidated.content == b""
+
+
 def test_asset_edit_changes_the_version_and_invalidates_the_old_url(tmp_path, monkeypatch):
     asset = tmp_path / "styles.css"
     initial = b"body { color: black; }"

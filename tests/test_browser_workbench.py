@@ -1511,6 +1511,31 @@ def test_browser_frontend_diagnostics_and_request_budgets(prepared_app):
             assert len(captured) == 4, captured
             expect(routes.locator('button[value=""] .filter-count')).to_have_text("2")
 
+            # Switching status filter invalidates routeCountsCache and recomputes route counts.
+            states = page.get_by_role("group", name="状态筛选")
+            with page.expect_response(lambda r: "/applications?" in r.url and "status=decided" in r.url):
+                states.get_by_role("button", name="已决策", exact=True).click()
+            expect(states.get_by_role("button", name="已决策", exact=True)).to_have_attribute("aria-pressed", "true")
+            expect(page.locator("#candidate-list")).to_have_attribute("aria-busy", "false")
+            expect(routes.locator('button[value=""] .filter-count')).to_have_text("0")
+            with page.expect_response(lambda r: "/applications?" in r.url):
+                routes.get_by_role("button", name="待补材料", exact=True).click()
+            expect(page.locator("#candidate-list")).to_have_attribute("aria-busy", "false")
+            captured.clear()
+            with page.expect_response(lambda r: "/applications?" in r.url and "status=active" in r.url):
+                states.get_by_role("button", name="处理中", exact=True).click()
+            expect(page.locator("#candidate-list")).to_have_attribute("aria-busy", "false")
+            expect(routes.locator('button[value=""] .filter-count')).to_have_text("2")
+            assert any("limit=100" in req_url and "status=active" in req_url for _, req_url in captured), captured
+            with page.expect_response(lambda r: "/applications?" in r.url):
+                states.get_by_role("button", name="全部", exact=True).click()
+            expect(page.locator("#candidate-list")).to_have_attribute("aria-busy", "false")
+            with page.expect_response(lambda r: "/applications?" in r.url):
+                routes.get_by_role("button", name="全部", exact=True).click()
+            expect(page.locator("#candidate-list")).to_contain_text("Budget Alice")
+            expect(page.locator("#candidate-list")).to_have_attribute("aria-busy", "false")
+            expect(routes.locator('button[value=""] .filter-count')).to_have_text("2")
+
             # Switching candidates within the same job caches /communication-accounts per job.
             captured.clear()
             for name in ("Budget Alice", "Budget Bob", "Budget Alice"):
@@ -1519,6 +1544,31 @@ def test_browser_frontend_diagnostics_and_request_budgets(prepared_app):
                 expect(page.locator("#candidate-panel")).to_have_attribute("aria-busy", "false")
             account_calls = [req_url for _, req_url in captured if req_url.endswith("/communication-accounts")]
             assert len(account_calls) == 1, account_calls
+
+            # Clicking #reload clears /communication-accounts cache both with and without an active candidate.
+            captured.clear()
+            with page.expect_response("**/communication-accounts"):
+                page.locator("#reload").click()
+            expect(page.locator("#candidate-panel")).to_have_attribute("aria-busy", "false")
+            expect(page.locator("#candidate-list")).to_have_attribute("aria-busy", "false")
+            assert sum(1 for _, req_url in captured if req_url.endswith("/communication-accounts")) == 1, captured
+
+            page.route("**/jobs/*/applications/*", lambda route: route.fulfill(status=503, json={}), times=1)
+            with page.expect_response("**/jobs/*/applications/*") as failed_select:
+                page.get_by_role("button", name=re.compile("Budget Bob")).click()
+            assert failed_select.value.status == 503
+            expect(page.locator("#candidate-panel")).to_be_hidden()
+            assert problems == [f"503 {failed_select.value.url}"]
+            problems.clear()
+            with page.expect_response(lambda r: "/applications?" in r.url):
+                page.locator("#reload").click()
+            expect(page.locator("#candidate-list")).to_have_attribute("aria-busy", "false")
+            captured.clear()
+            page.get_by_role("button", name=re.compile("Budget Alice")).click()
+            expect(page.locator("#candidate-name")).to_have_text("Budget Alice")
+            expect(page.locator("#candidate-panel")).to_have_attribute("aria-busy", "false")
+            reloaded_account_calls = [req_url for _, req_url in captured if req_url.endswith("/communication-accounts")]
+            assert len(reloaded_account_calls) == 1, reloaded_account_calls
 
             # Pagination in routing history and verification list appends incrementally without replacing prior nodes.
             page.route(
@@ -1597,6 +1647,26 @@ def test_browser_frontend_diagnostics_and_request_budgets(prepared_app):
             expect(page.locator("#weight-total")).to_contain_text("80%")
             expect(page.locator("#save-job")).to_be_disabled()
             page.evaluate("window.weightObserver?.disconnect()")
+            page.locator("#template-manager summary").click()
+            page.locator("#new-template").click()
+            expect(page.locator("#template-dialog")).to_be_visible()
+            page.locator("#template-weight-total").evaluate("""el => {
+                window.templateWeightMutations = 0;
+                window.templateWeightObserver = new MutationObserver(() => { window.templateWeightMutations += 1; });
+                window.templateWeightObserver.observe(el, { childList: true, characterData: true, subtree: true });
+            }""")
+            page.locator("#template-name").fill("模板权重性能校验")
+            page.locator("#template-description").fill("非权重字段输入不应触发权重重算")
+            page.locator('#template-hard-rules [data-field="description"]').fill("SQL")
+            page.locator('#template-job-dimensions [data-field="name"]').fill("系统设计")
+            assert page.evaluate("window.templateWeightMutations") == 0
+            page.locator('#template-job-dimensions [data-field="weight"]').fill("60")
+            assert page.evaluate("window.templateWeightMutations") > 0
+            expect(page.locator("#template-weight-total")).to_contain_text("60%")
+            expect(page.locator("#template-weight-error")).to_be_visible()
+            page.evaluate("window.templateWeightObserver?.disconnect()")
+            page.locator("#cancel-template").click()
+            expect(page.locator("#template-dialog")).to_be_hidden()
             page.locator("#close-dialog").click()
             page.locator("#confirm-ok").click()
             expect(page.locator("#job-dialog")).to_be_hidden()

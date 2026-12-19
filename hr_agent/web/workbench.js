@@ -277,6 +277,15 @@ function updateIntro(connected, hasJobs) {
 }
 byId("intro-new-job").addEventListener("click", () => openJobDialog());
 
+function renderJobNavButton(button, { id, title, status }) {
+  button.replaceChildren(node("span", title || "岗位 " + id, "job-nav-title"));
+  if (["draft", "closed"].includes(status)) {
+    const tag = node("span", statuses[status], "job-nav-status");
+    tag.dataset.status = status;
+    button.append(tag);
+  }
+}
+
 async function loadJobs(connection, initial) {
   const list = byId("jobs");
   list.setAttribute("aria-busy", "true");
@@ -287,12 +296,7 @@ async function loadJobs(connection, initial) {
     list.replaceChildren(...result.items.map((item) => {
       const button = action("", () => selectJob(connection, item.id));
       button.dataset.jobId = item.id;
-      button.append(node("span", item.title || "岗位 " + item.id, "job-nav-title"));
-      if (["draft", "closed"].includes(item.status)) {
-        const tag = node("span", statuses[item.status], "job-nav-status");
-        tag.dataset.status = item.status;
-        button.append(tag);
-      }
+      renderJobNavButton(button, item);
       if (job?.id === item.id) button.setAttribute("aria-current", "true");
       return button;
     }));
@@ -305,11 +309,13 @@ async function loadJobs(connection, initial) {
   }
 }
 
-function syncJobSelection(id) {
+function syncJobSelection(work) {
+  const targetId = String(work.id);
   let found = false;
   for (const button of byId("jobs").querySelectorAll("[data-job-id]")) {
-    if (button.dataset.jobId === id) {
+    if (button.dataset.jobId === targetId) {
       button.setAttribute("aria-current", "true");
+      renderJobNavButton(button, { id: targetId, title: work.details?.title, status: work.status });
       found = true;
     } else {
       button.removeAttribute("aria-current");
@@ -365,7 +371,7 @@ async function selectJob(connection, id, { refreshJobs = false } = {}) {
   byId("recommend").disabled = closed || !work.currentVersion;
   byId("recommend").title = closed ? "岗位已关闭" : work.currentVersion ? "" : "请先发布岗位";
   byId("edit-job").disabled = work.status === "closed";
-  const synced = !refreshJobs && syncJobSelection(work.id);
+  const synced = !refreshJobs && syncJobSelection(work);
   const tasks = [loadCandidates(work), loadOpenAudit(work)];
   if (!synced) tasks.unshift(loadJobs(connection));
   await Promise.all(tasks);
@@ -411,6 +417,7 @@ function syncCandidateSelection(id, item = null) {
 }
 
 async function loadCandidates(work, cursor = null, { reuseRouteCounts = false } = {}) {
+  if (!cursor && !reuseRouteCounts) work.routeCountsCache = null;
   const stamp = ++queueLoad;
   const list = byId("candidate-list");
   list.setAttribute("aria-busy", "true");
@@ -1748,7 +1755,11 @@ bindButton("copy-invite", async () => {
   copyTimer = setTimeout(() => { button.textContent = "复制链接"; }, 2000);
 });
 
-bindButton("reload", () => candidate ? refreshCandidate(candidate) : loadCandidates(job));
+bindButton("reload", () => {
+  if (candidate) return refreshCandidate(candidate);
+  if (job) job.communicationAccounts = null;
+  return loadCandidates(job);
+});
 for (const [key, options] of Object.entries(filters)) {
   for (const [value, label] of Object.entries(options)) {
     const chip = node("button", label, "outline");

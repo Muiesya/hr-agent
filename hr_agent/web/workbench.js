@@ -1,65 +1,79 @@
-import { api, byId, command, formatTraceId, node, notice, onSubmit, skeletonStack, statusPill, svgIcon, uploadFiles } from "./client.js";
+import { api, byId, formatTraceId, node, notice, onSubmit, skeletonStack, statusPill, svgIcon, uploadFiles } from "./client.js";
+import {
+  AUTH_LOGOUT_PATH,
+  AUTH_SESSION_PATH,
+  applicationDecisionsPath,
+  applicationEvaluationPath,
+  applicationEvaluationsPath,
+  applicationEvidenceListPath,
+  applicationEvidencePath,
+  applicationReviewsPath,
+  applicationRoutingDecisionsPath,
+  applicationThreadsPath,
+  applicationVerificationRequestsPath,
+  applicationVerificationStatusPath,
+  createWorkbenchClient,
+  jobApplicationPath,
+  jobApplicationWithdrawalsPath,
+  jobApplicationsPath,
+  jobAuditEventsPath,
+  jobCandidateMergeReviewsPath,
+  jobClosuresPath,
+  jobCommunicationAccountsPath,
+  jobDuplicateCandidatesPath,
+  jobImportBatchPath,
+  jobImportPipelineStatusPath,
+  jobImportsPath,
+  jobInvitationsPath,
+  jobPath,
+  jobRecommendationsPath,
+  jobRuleTemplateDeactivationsPath,
+  jobRuleTemplatesPath,
+  jobVersionPublishPath,
+  jobVersionsPath,
+  jobsPath,
+  organizationRoot,
+  outboundActionApprovalsPath,
+  sameOrigin,
+  taskPath,
+  taskTransitionsPath,
+  threadMessagesPath,
+  threadOutboundActionsPath,
+  threadTakeoversPath,
+} from "./api.js";
+import {
+  advanceReason,
+  applicationTone,
+  auditNames,
+  auditObjectTypes,
+  auditReasons,
+  balancedWeights,
+  computeHighlightSegments,
+  computeWeightedScore,
+  defaultFields,
+  defaultRubric,
+  distributeEqualWeights,
+  draftStatusBadge,
+  filters,
+  formatImportSummary,
+  importFinished,
+  kinds,
+  lines,
+  readableReason,
+  results,
+  routeNames,
+  statuses,
+  summarizeRouteCounts,
+  taskActionNames,
+  taskActions,
+  toneFor,
+} from "./domain.js";
 
-const routeNames = { hr_review: "资料齐备·待决定", needs_info: "待补材料", manual_review: "硬条件/冲突待核实" };
-const statuses = {
-  draft: "草稿", open: "招聘中", closed: "已关闭", active: "处理中", withdrawn: "已撤回", decided: "已决策",
-  pending: "待处理", complete: "已完成", failed: "失败", answered: "已回复", declined: "拒绝测试",
-  expired: "联系超时", cancelled: "已取消", dispatching: "派发中", unknown: "待核对", sent: "已发送",
-  queued: "排队中", running: "运行中", paused: "已暂停", succeeded: "已完成",
-};
-const results = { met: "满足", unmet: "不满足", conflict: "争议", unknown: "待验证", scored: "已评分" };
-const kinds = { required: "硬性条件", preferred: "软性条件", bonus: "加分条件" };
-const advanceReason = "HR 评审后推进面试";
-const reasonNames = {
-  no_published_deterministic_rule: "未配置自动匹配词，请结合简历人工判断。",
-  no_explicit_rule_match: "现有材料未命中规则，需要继续核实。",
-  published_rule_accepts_evidence: "证据命中岗位规则。",
-  published_rule_rejects_evidence: "证据命中排除关键词。",
-  both_explicit_outcomes_are_supported: "正反证据均命中规则。",
-  insufficient_evidence: "现有证据不足。",
-  erased: "个人内容已清理。",
-  unresolved_evidence_conflict: "证据存在待复核的冲突。",
-  required_condition_unmet: "有硬性条件明确不满足。",
-  key_evidence_missing: "需要补充关键证据。",
-  score_evidence_missing: "缺少评分依据。",
-  key_evidence_sufficient: "关键证据充足。",
-};
-const auditObjectTypes = {
-  job: "岗位", application: "投递", candidate: "候选人", job_rule_template: "规则模板",
-  data_erasure_request: "数据清理申请", communication_thread: "邮件会话", outbound_action: "外联邮件",
-  agent_task: "后台任务", auth_session: "登录会话",
-};
-const auditNames = {
-  job_rule_template_created: "创建规则模板", job_rule_template_deactivated: "停用规则模板",
-  session_created: "创建登录会话", session_revoked: "撤销登录会话",
-  job_created: "新建岗位", job_draft_created: "新增岗位草稿", job_published: "发布岗位",
-  job_invitation: "生成投递链接", job_closed: "关闭岗位", evaluation_review: "改分与复核",
-  application_decision: "面试决定", application_withdrawal: "标记候选人已撤回", verification_request_resolved: "结束待验证问题",
-  manual_evidence_recorded: "录入人工证据", outbound_approval: "外联审批", thread_takeover: "人工接管",
-  agent_task_transition: "任务状态变更", erasure_requested: "提交删除申请", erasure_completed: "完成数据清理",
-  admin_job_grant_assigned: "授予岗位权限", admin_job_grant_revoked: "撤销岗位权限",
-};
-const auditReasons = {
-  "HR created a draft": "创建岗位草稿",
-  "HR created a new draft version": "更新岗位草稿",
-  "HR confirmed the job requirements": "确认岗位条件及评分维度",
-  "HR issued a scoped invitation": "签发该岗位的投递链接",
-  "Review of a fixed message version": "已核对收件人及正文",
-  "Authorized erasure request": "已授权的删除申请",
-  "Organization governance": "组织治理操作",
-  erased: "个人内容已清理",
-};
-const draftNames = { draft: "草稿", dispatching: "派发中", unknown: "待核对", sent: "已发送", failed: "发送失败", cancelled: "已取消" };
-const filters = { route: { "": "全部", ...routeNames }, status: { "": "全部", active: "处理中", decided: "已决策", withdrawn: "已撤回" } };
 const initialQuery = new URLSearchParams(location.search);
 const selection = Object.fromEntries(Object.entries(filters).map(([key, options]) => {
   const value = initialQuery.get(key);
   return [key, Object.hasOwn(options, value) ? value : ""];
 }));
-const taskActions = { queued: ["pause", "cancel"], running: ["pause", "cancel"], paused: ["resume", "cancel"] };
-const taskActionNames = { pause: "暂停", resume: "恢复", cancel: "取消" };
-const defaultRubric = "根据原始证据中的项目贡献、解决问题过程和验证结果评估。";
-const defaultFields = ["skills", "response"];
 
 let session;
 let job;
@@ -75,11 +89,6 @@ let evidenceTrigger;
 let evidenceRequest = 0;
 let fieldUid = 0;
 
-const jobPath = (work) => work.session.root + "/jobs/" + work.id;
-const applicationPath = (state) => state.work.session.root + "/applications/" + state.item.id;
-const post = (connection, path, data) => request(connection, path, { method: "POST", data, key: command() });
-const lines = (value) => value.split("\n").map((part) => part.trim()).filter(Boolean);
-const readableReason = (reason) => Object.hasOwn(reasonNames, reason) ? reasonNames[reason] : reason;
 const timeFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" });
 const dateLabel = (value) => value ? timeFormat.format(new Date(value)) : "—";
 const pill = (text, tone = "info") => statusPill(text, tone);
@@ -95,32 +104,14 @@ function emptyCard(headline, subcopy = "", cta = null) {
   return box;
 }
 
-function sameOrigin(path) {
-  const url = new URL(path, location.origin);
-  if (url.origin !== location.origin) throw Error("无法访问此地址。");
-  return url.href;
-}
-
-async function authenticated(connection, operation) {
-  if (connection !== session) throw Error("请重新连接工作台。");
-  try {
-    return await operation();
-  } catch (error) {
-    if (connection !== session) error.handled = true;
-    if (error.status === 401 && connection.csrfToken && connection === session) {
-      error.handled = true;
-      resetWorkbench();
-      byId("connection").open = true;
-      notice("会话已失效，请重新连接。", true);
-    }
-    throw error;
-  }
-}
-
-function request(connection, path, options) {
-  return authenticated(connection, () => api(sameOrigin(path), connection.token,
-    { ...options, csrfToken: connection.csrfToken }));
-}
+const { authenticated, request, post } = createWorkbenchClient({
+  getSession: () => session,
+  onUnauthorized: () => {
+    resetWorkbench();
+    byId("connection").open = true;
+    notice("会话已失效，请重新连接。", true);
+  },
+});
 
 const polls = new Map();
 
@@ -291,7 +282,7 @@ async function loadJobs(connection, initial) {
   list.setAttribute("aria-busy", "true");
   if (!list.children.length) list.replaceChildren(skeletonStack(2));
   try {
-    const result = initial ?? await request(connection, connection.root + "/jobs");
+    const result = initial ?? await request(connection, jobsPath(connection.root));
     if (connection !== session) return;
     list.replaceChildren(...result.items.map((item) => {
       const button = action("", () => selectJob(connection, item.id));
@@ -327,7 +318,7 @@ function syncJobSelection(work) {
 async function selectJob(connection, id, { refreshJobs = false } = {}) {
   stopPolling();
   const stamp = ++jobLoad;
-  const details = await request(connection, connection.root + "/jobs/" + id);
+  const details = await request(connection, jobPath(connection.root, id));
   if (connection !== session || stamp !== jobLoad) return;
   const changingJob = job?.id !== id;
   const work = {
@@ -357,9 +348,10 @@ async function selectJob(connection, id, { refreshJobs = false } = {}) {
   refreshMergeOptions();
   byId("merge-form").reset();
   byId("job-title").textContent = work.details?.title || "岗位 " + work.id;
-  byId("job-status").replaceChildren(pill(statuses[work.status] || "状态待确认",
-    work.status === "open" ? "success" : work.status === "closed" ? "danger" : "info"),
-  " · 版本 " + (work.latestVersion || "—"));
+  byId("job-status").replaceChildren(
+    pill(statuses[work.status] || "状态待确认", toneFor("job", work.status)),
+    " · 版本 " + (work.latestVersion || "—"),
+  );
   byId("publish-job").hidden = !work.draftVersion || work.status === "closed";
   byId("invite-action").hidden = work.status !== "open";
   byId("invite").hidden = work.status !== "open";
@@ -391,9 +383,7 @@ function updateFilters(values) {
 function updateCandidateRow(button, item, work) {
   const active = item.status === "active";
   const detail = active ? routeNames[item.activeRoute] || "资料待评估" : statuses[item.status];
-  const tone = item.status === "withdrawn" ? "danger" : item.status === "decided" ? "success" :
-    item.activeRoute === "hr_review" ? "info" : "warning";
-  button.replaceChildren(item.displayName || "候选人 " + item.candidateId, " ", pill(detail, tone));
+  button.replaceChildren(item.displayName || "候选人 " + item.candidateId, " ", pill(detail, applicationTone(item)));
   if (active && item.decision === "hold") button.append(pill("暂缓", "warning"));
   const meta = node("span", undefined, "candidate-row-meta");
   button.append(meta);
@@ -424,11 +414,11 @@ async function loadCandidates(work, cursor = null, { reuseRouteCounts = false } 
   if (!cursor && !list.querySelector("[data-application-id]")) list.replaceChildren(skeletonStack(3));
   else list.classList.add("is-refreshing");
   try {
-    const params = new URLSearchParams();
-    if (selection.route) params.set("route", selection.route);
-    if (selection.status) params.set("status", selection.status);
-    if (cursor) params.set("cursor", cursor);
-    const result = await request(work.session, jobPath(work) + "/applications?" + params);
+    const result = await request(work.session, jobApplicationsPath(work.session.root, work.id, {
+      route: selection.route,
+      status: selection.status,
+      cursor,
+    }));
     if (work !== job || stamp !== queueLoad) return;
     if (!cursor) list.replaceChildren();
     for (const item of result.items) {
@@ -467,14 +457,6 @@ function applyRouteCounts(counts) {
   }
 }
 
-function summarizeRouteCounts(items) {
-  const counts = new Map([["", String(items.length)]]);
-  for (const route of Object.keys(routeNames)) {
-    counts.set(route, String(items.filter((item) => item.activeRoute === route).length));
-  }
-  return counts;
-}
-
 async function loadRouteCounts(work, stamp, initialResult = null, { reuse = false } = {}) {
   const status = selection.status;
   const route = selection.route;
@@ -488,9 +470,7 @@ async function loadRouteCounts(work, stamp, initialResult = null, { reuse = fals
     applyRouteCounts(work.routeCountsCache.counts);
     return;
   }
-  const allQuery = new URLSearchParams({ limit: "100" });
-  if (status) allQuery.set("status", status);
-  const allResult = await request(work.session, jobPath(work) + "/applications?" + allQuery);
+  const allResult = await request(work.session, jobApplicationsPath(work.session.root, work.id, { limit: 100, status }));
   if (work !== job || stamp !== queueLoad) return;
   let counts;
   if (!allResult.nextCursor) {
@@ -502,10 +482,11 @@ async function loadRouteCounts(work, stamp, initialResult = null, { reuse = fals
       if (key === route && initialResult && !initialResult.nextCursor) {
         counts.set(key, String(initialResult.items.length));
       } else {
-        const query = new URLSearchParams({ limit: "100", route: key });
-        if (status) query.set("status", status);
-        pending.push(request(work.session, jobPath(work) + "/applications?" + query)
-          .then((result) => [key, result.items.length + (result.nextCursor ? "+" : "")]));
+        pending.push(request(work.session, jobApplicationsPath(work.session.root, work.id, {
+          limit: 100,
+          route: key,
+          status,
+        })).then((result) => [key, result.items.length + (result.nextCursor ? "+" : "")]));
       }
     }
     const resolved = await Promise.all(pending);
@@ -522,7 +503,6 @@ async function selectCandidate(work, id, preferredRun = null, { refreshList = fa
   if (candidate?.item.id !== id) stopPoll("评估");
   const stamp = ++candidateLoad;
   const previous = candidate?.item.id === id ? candidate : null;
-  const base = work.session.root + "/applications/" + id;
   const panel = byId("candidate-panel");
   panel.setAttribute("aria-busy", "true");
   if (!previous) {
@@ -540,14 +520,15 @@ async function selectCandidate(work, id, preferredRun = null, { refreshList = fa
     byId("revision-inputs").hidden = true;
   }
   try {
+    const root = work.session.root;
     const [item, history, verification, routing] = await Promise.all([
-      request(work.session, jobPath(work) + "/applications/" + id),
-      request(work.session, base + "/evaluations"),
-      request(work.session, base + "/verification-requests"),
-      request(work.session, base + "/routing-decisions"),
+      request(work.session, jobApplicationPath(root, work.id, id)),
+      request(work.session, applicationEvaluationsPath(root, id)),
+      request(work.session, applicationVerificationRequestsPath(root, id)),
+      request(work.session, applicationRoutingDecisionsPath(root, id)),
     ]);
     const runId = preferredRun || item.currentRunId || history.items[0]?.runId;
-    const evaluation = runId ? await request(work.session, base + "/evaluations/" + runId) : null;
+    const evaluation = runId ? await request(work.session, applicationEvaluationPath(root, id, runId)) : null;
     if (work !== job || stamp !== candidateLoad) return;
     const state = { work, item, evaluation, history: history.items, routing, verification, mailLoad: 0, evalLoad: 0 };
     candidate = state;
@@ -556,8 +537,9 @@ async function selectCandidate(work, id, preferredRun = null, { refreshList = fa
     byId("candidate-name").textContent = item.displayName || "候选人 " + item.candidateId;
     byId("candidate-contact").textContent = item.contactEmail || item.resumeEmail || "";
     byId("candidate-id").textContent = "编号 #" + item.candidateId;
-    byId("candidate-route").replaceChildren(pill(active ? routeNames[item.activeRoute] || "资料待评估" : statuses[item.status],
-      item.status === "withdrawn" ? "danger" : item.status === "decided" ? "success" : active && item.activeRoute !== "hr_review" ? "warning" : "info"));
+    byId("candidate-route").replaceChildren(
+      pill(active ? routeNames[item.activeRoute] || "资料待评估" : statuses[item.status], applicationTone(item)),
+    );
     byId("evaluate").hidden = item.status === "withdrawn" || !work.currentVersion;
     byId("evaluate-action").hidden = byId("evaluate").hidden;
     byId("withdraw-zone").hidden = item.status === "withdrawn";
@@ -586,25 +568,6 @@ async function selectCandidate(work, id, preferredRun = null, { refreshList = fa
 async function refreshCandidate(state, runId = state.evaluation?.runId) {
   if (state === candidate) await selectCandidate(state.work, state.item.id, runId, { refreshList: true });
   if (state.work === job) await loadOpenAudit(state.work);
-}
-
-function computeWeightedScore({ work, evaluation, item }) {
-  if (evaluation.jobVersion !== work.details?.version) return null;
-  const latest = item.reviews.find((entry) => entry.runId === evaluation.runId);
-  const changes = latest && latest.decision !== "reject" ? latest.scoreRevisions : [];
-  const revisions = new Map(changes.map((entry) => [entry.scoreId, entry.revisedScore]));
-  const weights = new Map(work.details.dimensions.map((dimension) => [dimension.id, dimension.weight]));
-  let covered = 0;
-  let total = 0;
-  for (const dimension of evaluation.dimensions) {
-    const weight = weights.get(dimension.id);
-    const score = revisions.get(dimension.scoreId) ?? dimension.score;
-    if (weight > 0 && score != null) {
-      covered += weight;
-      total += score * weight;
-    }
-  }
-  return covered ? Number((total / covered).toFixed(4)) : null;
 }
 
 function updateCandidateRowMetrics(work, id, metrics) {
@@ -668,7 +631,7 @@ function renderEvaluation(state) {
     article.dataset.result = requirement.result || "unknown";
     const heading = node("div", undefined, "evidence-heading");
     heading.append(node("span", kinds[requirement.kind] || "岗位条件", "badge"),
-      pill(results[requirement.result] || "待确认", { met: "success", unmet: "danger", conflict: "danger", unknown: "warning" }[requirement.result]));
+      pill(results[requirement.result] || "待确认", toneFor("requirement", requirement.result)));
     article.append(heading,
       node("h3", requirement.description || "岗位条件 " + requirement.id),
       node("p", readableReason(requirement.reason)));
@@ -715,38 +678,11 @@ function appendEvidence(state, article, ids, highlightTerms = []) {
 
 function buildHighlightedBlockquote(excerpt, terms, locator) {
   const quote = node("blockquote");
-  const text = String(excerpt ?? "");
-  if (!text) return quote;
-
-  const ranges = [];
-  const lower = text.toLowerCase();
-  const candidates = (terms || []).map((t) => String(t).trim()).filter(Boolean)
-    .sort((a, b) => b.length - a.length);
-  for (const term of candidates) {
-    const needle = term.toLowerCase();
-    let offset = 0;
-    while (offset < lower.length) {
-      const idx = lower.indexOf(needle, offset);
-      if (idx === -1) break;
-      const end = idx + term.length;
-      if (!ranges.some(([s, e]) => idx < e && end > s)) ranges.push([idx, end]);
-      offset = end;
-    }
+  for (const segment of computeHighlightSegments(excerpt, terms, locator)) {
+    quote.append(segment.highlighted
+      ? node("mark", segment.text, "evidence-hit")
+      : document.createTextNode(segment.text));
   }
-  if (!ranges.length && locator && typeof locator.start === "number" && typeof locator.end === "number") {
-    const start = Math.max(0, Math.min(text.length, locator.start));
-    const end = Math.max(start, Math.min(text.length, locator.end));
-    if (end > start) ranges.push([start, end]);
-  }
-  ranges.sort((a, b) => a[0] - b[0]);
-
-  let cursor = 0;
-  for (const [start, end] of ranges) {
-    if (start > cursor) quote.append(document.createTextNode(text.slice(cursor, start)));
-    quote.append(node("mark", text.slice(start, end), "evidence-hit"));
-    cursor = end;
-  }
-  if (cursor < text.length) quote.append(document.createTextNode(text.slice(cursor)));
   return quote;
 }
 
@@ -778,7 +714,7 @@ async function revealEvidence(state, id, trigger, highlightTerms = []) {
   const content = byId("evidence-content");
   drawer.setAttribute("aria-busy", "true");
   try {
-    const result = await request(connection, applicationPath(state) + "/evidence/" + id);
+    const result = await request(connection, applicationEvidencePath(connection.root, state.item.id, id));
     if (state !== candidate || !trigger.isConnected || stamp !== evidenceRequest) return;
     const quote = node("div", undefined, "evidence-quote");
     quote.append(buildHighlightedBlockquote(result.excerpt, highlightTerms, result.locator));
@@ -832,7 +768,7 @@ function updateRevisionOptions() {
 
 function renderRoutingItem(item) {
   const entry = node("li");
-  entry.append(pill(routeNames[item.route] || "队列待确认", item.route === "hr_review" ? "info" : "warning"),
+  entry.append(pill(routeNames[item.route] || "队列待确认", toneFor("route", item.route)),
     node("p", readableReason(item.reason)),
     node("small", (item.reviewerId ? "HR " + item.reviewerId : "规则队列") + " · " + dateLabel(item.createdAt)));
   return entry;
@@ -860,9 +796,8 @@ function renderRouting(state, appended = null) {
 
 function renderVerificationItem(state, item) {
   const entry = node("li");
-  const tone = item.status === "answered" ? "success" : ["declined", "expired"].includes(item.status) ? "danger" : "warning";
   const statusLine = node("p");
-  statusLine.append(pill(statuses[item.status] || "状态待确认", tone),
+  statusLine.append(pill(statuses[item.status] || "状态待确认", toneFor("verification", item.status)),
     item.responses.length
       ? " · 回复轮次 " + item.responses.map((response) => response.round).join("、")
       : " · 暂无回复");
@@ -872,7 +807,7 @@ function renderVerificationItem(state, item) {
     const actions = node("div", undefined, "evidence-links");
     for (const [status, label] of [["declined", "标记拒绝测试"], ["expired", "标记超时"]]) {
       actions.append(action(label, () => openReason(label, async (reason) => {
-        await post(state.work.session, applicationPath(state) + "/verification-requests/" + item.id + "/status", { status, reason });
+        await post(state.work.session, applicationVerificationStatusPath(state.work.session.root, state.item.id, item.id), { status, reason });
         await refreshCandidate(state);
         notice("验证状态已记录。", false, "success");
       }, "将结束该待验证问题并写入审计记录。", true), "outline btn-sm"));
@@ -918,10 +853,7 @@ async function loadAudit(work, cursor) {
     }));
   }
   try {
-    const path = jobPath(work) + "/audit-events";
-    const params = new URLSearchParams({ limit: "20" });
-    if (cursor) params.set("cursor", cursor);
-    const result = await request(work.session, path + "?" + params);
+    const result = await request(work.session, jobAuditEventsPath(work.session.root, work.id, { limit: 20, cursor }));
     if (work !== job || stamp !== work.auditLoad) return;
     if (!cursor) list.replaceChildren();
     for (const entry of result.items) {
@@ -962,7 +894,7 @@ function loadOpenAudit(work) {
 function loadCommunicationAccounts(work, { force = false } = {}) {
   if (force) work.communicationAccounts = null;
   if (!work.communicationAccounts) {
-    const pending = request(work.session, jobPath(work) + "/communication-accounts");
+    const pending = request(work.session, jobCommunicationAccountsPath(work.session.root, work.id));
     work.communicationAccounts = pending;
     pending.catch(() => {
       if (work.communicationAccounts === pending) work.communicationAccounts = null;
@@ -976,7 +908,7 @@ async function loadMail(state, { refreshAccounts = false } = {}) {
   const connection = state.work.session;
   const [accounts, threads] = await Promise.all([
     loadCommunicationAccounts(state.work, { force: refreshAccounts }),
-    request(connection, applicationPath(state) + "/threads"),
+    request(connection, applicationThreadsPath(connection.root, state.item.id)),
   ]);
   const cards = await Promise.all(threads.items.map((thread) => renderThread(state, thread)));
   if (state !== candidate || stamp !== state.mailLoad) return;
@@ -1003,7 +935,7 @@ async function loadMail(state, { refreshAccounts = false } = {}) {
   }
 }
 
-function draftForm(state, path, previous) {
+function draftForm(state, threadId = null, previous = null) {
   const uid = ++fieldUid;
   const form = node("form", undefined, "panel-form");
   const recipient = node("input");
@@ -1037,14 +969,15 @@ function draftForm(state, path, previous) {
     const payload = { recipient: values.get("recipient"), body: values.get("body"), mode: previous?.mode || "first_contact" };
     if (previous) payload.previousActionId = previous.id;
     if (candidate !== state) throw Error("候选人已切换，请重新检查邮件。");
-    if (!path) {
+    let activeThreadId = threadId;
+    if (!activeThreadId) {
       const settings = byId("thread-form");
       const thread = await createThread(state, new FormData(settings));
-      path = state.work.session.root + "/threads/" + thread.id;
+      activeThreadId = thread.id;
       if (candidate !== state) return;
       settings.hidden = true;
     }
-    await post(state.work.session, path + "/outbound-actions", payload);
+    await post(state.work.session, threadOutboundActionsPath(state.work.session.root, activeThreadId), payload);
     await loadMail(state);
     notice("邮件草稿已保存。", false, "success");
   });
@@ -1055,20 +988,17 @@ function taskPanel(state, taskId) {
   const section = node("section", undefined, "task-panel");
   const details = node("div");
   const connection = state.work.session;
-  const path = connection.root + "/tasks/" + taskId;
   const load = async () => {
-    const task = await request(connection, path);
+    const task = await request(connection, taskPath(connection.root, taskId));
     if (state !== candidate || !section.isConnected) return;
     const summary = node("p");
-    summary.append("任务 " + task.id + " · ", pill(statuses[task.status] || "状态待确认",
-      task.status === "succeeded" ? "success" : ["failed", "cancelled"].includes(task.status) ? "danger" :
-      task.status === "paused" ? "warning" : "info"));
+    summary.append("任务 " + task.id + " · ", pill(statuses[task.status] || "状态待确认", toneFor("task", task.status)));
     const timestamp = node("p", "最近状态变更 · " + dateLabel(task.lastTransitionAt), "secondary");
     const controls = node("div", undefined, "evidence-links");
     for (const [name, label] of Object.entries(taskActionNames)) {
       const destructive = name === "cancel";
       const button = action(label, () => openReason(label + "任务", async (reason) => {
-        await post(connection, path + "/transitions", { expectedVersion: task.version, command: name, reason });
+        await post(connection, taskTransitionsPath(connection.root, taskId), { expectedVersion: task.version, command: name, reason });
         await Promise.all([load(), loadOpenAudit(state.work)]);
         notice("任务状态已更新。", false, "success");
       }, destructive ? "取消后该外联任务将不再派发。" : "", destructive), destructive ? "outline danger btn-sm" : "outline btn-sm");
@@ -1099,8 +1029,10 @@ function taskPanel(state, taskId) {
 
 async function renderThread(state, thread) {
   const connection = state.work.session;
-  const path = connection.root + "/threads/" + thread.id;
-  const [drafts, messages] = await Promise.all([request(connection, path + "/outbound-actions"), request(connection, path + "/messages")]);
+  const [drafts, messages] = await Promise.all([
+    request(connection, threadOutboundActionsPath(connection.root, thread.id)),
+    request(connection, threadMessagesPath(connection.root, thread.id)),
+  ]);
   const card = node("article", undefined, "mail-card");
   const modes = { agent: "自动邮件沟通", human: "人工邮件沟通", closed: "邮件沟通已结束" };
   const header = node("div", undefined, "mail-card-header");
@@ -1108,26 +1040,23 @@ async function renderThread(state, thread) {
   const editable = thread.mode === "agent" && state.item.status !== "withdrawn";
   if (editable) {
     header.append(action("人工接管", () => openReason("人工接管邮件沟通", async (reason) => {
-      await post(connection, path + "/takeovers", { expectedVersion: thread.version, reason });
+      await post(connection, threadTakeoversPath(connection.root, thread.id), { expectedVersion: thread.version, reason });
       await Promise.all([loadMail(state), loadOpenAudit(state.work)]);
       notice("已切换为人工邮件沟通。", false, "success");
     }, "接管后系统不再自动起草或跟进本次邮件沟通。"), "outline btn-sm"));
   }
   card.append(header);
-  if (editable && !drafts.items.length) card.append(draftForm(state, path));
+  if (editable && !drafts.items.length) card.append(draftForm(state, thread.id));
   for (const draft of drafts.items) {
     const row = node("div", undefined, "mail-entry");
-    const denied = draft.approvalDecision === "denied" && draft.status === "draft";
     const heading = node("div", undefined, "assessment-summary");
-    const approved = draft.status === "draft" && !denied && (draft.approvalId || draft.approvalDecision === "approved");
-    heading.append(approved ? pill("已审批·待派发", "success") : pill(denied ? "草稿 · 已驳回" : draftNames[draft.status] || "状态待确认",
-      denied ? "danger" : { sent: "success", failed: "danger", cancelled: "danger", unknown: "warning" }[draft.status]),
-    node("code", "v" + draft.version));
+    const badge = draftStatusBadge(draft);
+    heading.append(pill(badge.label, badge.tone), node("code", "v" + draft.version));
     const preview = node("details", undefined, "workbench-detail");
     preview.append(node("summary", "收件人与正文"), node("p", draft.recipient, "secondary"), node("p", draft.body, "literal"));
     row.append(heading, preview);
     if (editable && draft.status === "draft" && !draft.approvalId && !draft.approvalDecision) {
-      const approvalPath = connection.root + "/outbound-actions/" + draft.id + "/approvals";
+      const approvalPath = outboundActionApprovalsPath(connection.root, draft.id);
       const approve = async (decision, reason) => {
         await post(connection, approvalPath, { version: draft.version, decision, reason });
         await Promise.all([loadMail(state), loadOpenAudit(state.work)]);
@@ -1141,7 +1070,7 @@ async function renderThread(state, thread) {
     }
     if (editable && draft.status === "draft" && draft.approvalDecision === "denied") {
       row.append(action("修订草稿", () => {
-        if (!row.querySelector("form")) row.append(draftForm(state, path, draft));
+        if (!row.querySelector("form")) row.append(draftForm(state, thread.id, draft));
       }, "outline btn-sm"));
     }
     if (draft.taskId) {
@@ -1164,14 +1093,13 @@ async function renderThread(state, thread) {
   return card;
 }
 
-const sessionPath = "/api/v1/auth/session";
 const connectForm = byId("connect-form");
 
 onSubmit(connectForm, async (values) => {
   const data = { orgId: values.get("organization"), token: values.get("token") };
   let auth;
   try {
-    auth = await api(sessionPath, null, { method: "POST", data });
+    auth = await api(AUTH_SESSION_PATH, null, { method: "POST", data });
   } catch (error) {
     if (error.status === 401) throw Error("凭证无效、已过期或与组织不匹配，请检查后重试。");
     if (![404, 405, 501].includes(error.status)) throw error;
@@ -1184,7 +1112,7 @@ async function restoreSession() {
   const submit = connectForm.querySelector("button");
   submit.disabled = true;
   try {
-    await enterWorkbench(await api(sessionPath));
+    await enterWorkbench(await api(AUTH_SESSION_PATH));
   } catch (error) {
     if (!error?.handled && (session || ![401, 404].includes(error.status))) notice("恢复会话失败，请重新连接。", true);
   } finally {
@@ -1198,7 +1126,7 @@ byId("logout").addEventListener("click", async (event) => {
   button.disabled = true;
   try {
     if (session?.csrfToken) {
-      await api("/api/v1/auth/logout", null, { method: "POST", csrfToken: session.csrfToken });
+      await api(AUTH_LOGOUT_PATH, null, { method: "POST", csrfToken: session.csrfToken });
     }
   } catch (error) {
     if (error.status !== 401) {
@@ -1233,8 +1161,8 @@ function resetWorkbench() {
 }
 
 async function enterWorkbench({ orgId, token, csrfToken }) {
-  const connection = { root: "/api/v1/organizations/" + encodeURIComponent(orgId), token, csrfToken };
-  const initial = token ? await api(connection.root + "/jobs", token) : null;
+  const connection = { root: organizationRoot(orgId), token, csrfToken };
+  const initial = token ? await api(jobsPath(connection.root), token) : null;
   resetWorkbench();
   session = connection;
   byId("logout").hidden = false;
@@ -1290,16 +1218,12 @@ function weightTotal(prefix) {
     .reduce((sum, field) => sum + Number(field.value), 0);
 }
 
-function balancedWeights(total) {
-  return Math.abs(total - 100) <= 0.01 + 1e-10;
-}
-
 function equalizeWeights(prefix) {
   const fields = byId(prefix + "job-dimensions").querySelectorAll('[data-field="weight"]');
   if (!fields.length) return;
-  const share = Math.round(10000 / fields.length);
+  const weights = distributeEqualWeights(fields.length);
   fields.forEach((field, index) => {
-    field.value = (index === fields.length - 1 ? 10000 - share * index : share) / 100;
+    field.value = weights[index];
   });
   if (!prefix) editor.rulesDirty = editor.dirty = true;
   updateWeight(prefix);
@@ -1350,8 +1274,10 @@ function renderTemplate(state, item) {
         if (editor !== state || session !== state.connection || button.disabled) return;
         button.disabled = true;
         try {
-          await post(state.connection, state.connection.root + "/job-rule-templates/" + item.id +
-            "/deactivations", { expectedVersion: item.version, reason });
+          await post(state.connection, jobRuleTemplateDeactivationsPath(state.connection.root, item.id), {
+            expectedVersion: item.version,
+            reason,
+          });
         } catch (error) {
           button.disabled = false;
           if ([409, 403, 404].includes(error.status) && editor === state && session === state.connection) {
@@ -1451,7 +1377,7 @@ onSubmit(templateForm, async (values) => {
     const rules = templateRules.hidden
       ? readRules(new FormData(byId("job-form")), state.templates.get(templateSelect.value) || state.work?.details)
       : readRules(values, null, "template-");
-    await post(state.connection, state.connection.root + "/job-rule-templates", { name, description, ...rules });
+    await post(state.connection, jobRuleTemplatesPath(state.connection.root), { name, description, ...rules });
     if (editor !== state || session !== state.connection) return;
     if (templateRules.hidden) state.rulesDirty = false;
     closeTemplate();
@@ -1476,13 +1402,13 @@ async function loadTemplates(state) {
   templateStatus.textContent = "正在加载模板…";
   const current = () => editor === state && state.connection === session && state.templates === templates;
   try {
-    const query = new URLSearchParams({ limit: "100" });
+    let cursor;
     while (current()) {
-      const page = await request(state.connection, state.connection.root + "/job-rule-templates?" + query);
+      const page = await request(state.connection, jobRuleTemplatesPath(state.connection.root, { limit: 100, cursor }));
       if (!current()) return;
       for (const item of page.items) templates.set(item.id, item);
       if (!page.nextCursor) break;
-      query.set("cursor", page.nextCursor);
+      cursor = page.nextCursor;
     }
     for (const item of templates.values()) {
       if (item.active) templateSelect.add(new Option(item.name, item.id));
@@ -1685,10 +1611,10 @@ onSubmit(byId("job-form"), async (values) => {
     const body = jobPayload(values, template || work?.details);
     if (template) body.templateId = template.id;
     if (work) {
-      await post(connection, jobPath(work) + "/versions", { ...body, expectedVersion: work.latestVersion });
+      await post(connection, jobVersionsPath(connection.root, work.id), { ...body, expectedVersion: work.latestVersion });
       await selectJob(connection, work.id, { refreshJobs: true });
     } else {
-      const created = await post(connection, connection.root + "/jobs", body);
+      const created = await post(connection, jobsPath(connection.root), body);
       await selectJob(connection, created.id, { refreshJobs: true });
     }
     byId("job-dialog").close();
@@ -1705,21 +1631,23 @@ onSubmit(byId("job-form"), async (values) => {
 
 bindButton("publish-job", async () => {
   const work = job;
-  await post(work.session, jobPath(work) + "/versions/" + work.draftVersion + "/publish", { expectedVersion: work.latestVersion });
+  await post(work.session, jobVersionPublishPath(work.session.root, work.id, work.draftVersion), {
+    expectedVersion: work.latestVersion,
+  });
   if (work === job) await selectJob(work.session, work.id, { refreshJobs: true });
   notice("岗位已发布。", false, "success");
 });
 byId("close-job").addEventListener("click", () => {
   const work = job;
   openReason("关闭岗位", async (reason) => {
-    await post(work.session, jobPath(work) + "/closures", { expectedVersion: work.latestVersion, reason });
+    await post(work.session, jobClosuresPath(work.session.root, work.id), { expectedVersion: work.latestVersion, reason });
     if (work === job) await selectJob(work.session, work.id, { refreshJobs: true });
     notice("岗位已关闭。", false, "success");
   }, "当前状态为" + (statuses[work.status] || "待确认") + "。关闭后停止接收新投递。", true);
 });
 bindButton("invite", async () => {
   const work = job;
-  const invite = await post(work.session, jobPath(work) + "/invitations", {});
+  const invite = await post(work.session, jobInvitationsPath(work.session.root, work.id), {});
   if (work !== job) return;
   byId("invite-row").hidden = false;
   byId("invite-url").value = sameOrigin(invite.url);
@@ -1799,7 +1727,7 @@ bindButton("more-audit", () => loadAudit(job, auditCursor));
 bindButton("recommend", async () => {
   const work = job;
   if (!work.currentVersion) throw Error("请先发布岗位。");
-  const batch = await post(work.session, jobPath(work) + "/recommendations", { jobVersion: work.currentVersion });
+  const batch = await post(work.session, jobRecommendationsPath(work.session.root, work.id), { jobVersion: work.currentVersion });
   const report = await request(work.session, batch.statusUrl);
   if (work !== job) return;
   const list = node("ol", undefined, "recommendations-list");
@@ -1816,44 +1744,6 @@ bindButton("recommend", async () => {
   }
   byId("recommendations").replaceChildren(report.items.length ? list : node("p", "没有符合条件的推荐。", "secondary"));
 });
-function formatImportSummary(result, usedFallback) {
-  const entries = result.items || result.files || [];
-  const parsing = [];
-  const screening = [];
-  const duplicates = entries.filter((file) => ["possible_duplicate", "identity_conflict"].includes(file.errorCode)).length;
-  const failures = entries.filter((file) => file.status === "failed").length;
-  if (duplicates) parsing.push("疑重 " + duplicates + " 份");
-  if (failures) parsing.push("解析失败 " + failures + " 份");
-  for (const [status, label] of [["failed", "失败"], ["paused", "暂停"], ["cancelled", "取消"]]) {
-    const count = entries.filter((file) => file.taskStatus === status).length;
-    if (count) screening.push(label + " " + count + " 份");
-  }
-  let message = "简历处理完成（共 " + entries.length + " 份，" + (parsing.join("、") || "全部解析成功") + "）。";
-  if (screening.length) message += "自动筛选：" + screening.join("、") + "，请点进对应候选人重新发起评估。";
-  if (usedFallback) message += "自动筛选状态暂不可用，请稍后手动刷新。";
-  return { message, tone: parsing.length || screening.length || usedFallback ? "warning" : "success" };
-}
-
-function importFinished(result, poll) {
-  if (!result.batchStatus) return ["processed", "failed"].includes(result.status);
-  const { batchStatus, summary, items } = result;
-  const busy = summary.tasksQueued || summary.tasksRunning;
-  if (busy || batchStatus !== "processed") {
-    poll.emptyChecks = 0;
-    return !busy && batchStatus === "failed";
-  }
-  // Sparse resumes can still be screened. Unresolved identity conflicts cannot.
-  const screenable = items.filter((file) =>
-    file.status === "parsed" || file.errorCode === "insufficient_extractable_data");
-  if (screenable.length && screenable.every((file) => !file.taskStatus)) {
-    // Allow scheduling to catch up. Three empty checks also bound the wait for draft jobs or disabled automation.
-    poll.emptyChecks = (poll.emptyChecks || 0) + 1;
-    return poll.emptyChecks >= 3;
-  }
-  poll.emptyChecks = 0;
-  return screenable.every((file) => ["succeeded", "failed", "paused", "cancelled"].includes(file.taskStatus));
-}
-
 onSubmit(byId("upload-form"), async (data) => {
   const work = job;
   const files = data.getAll("resumes").filter((item) => item.size > 0);
@@ -1863,12 +1753,11 @@ onSubmit(byId("upload-form"), async (data) => {
   submit.textContent = "上传中…";
   notice("正在上传 " + files.length + " 份简历…");
   let batch;
-  const path = jobPath(work) + "/imports";
   try {
     const manifest = await authenticated(work.session, () =>
-      uploadFiles(jobPath(work), work.session.token, files, work.session.csrfToken));
+      uploadFiles(jobPath(work.session.root, work.id), work.session.token, files, work.session.csrfToken));
     if (work !== job) return;
-    batch = await post(work.session, path, manifest);
+    batch = await post(work.session, jobImportsPath(work.session.root, work.id), manifest);
   } finally {
     submit.textContent = "上传";
   }
@@ -1883,8 +1772,8 @@ onSubmit(byId("upload-form"), async (data) => {
     } else notice("简历已解析，正在检查自动筛选任务…");
   });
   byId("upload-form").reset();
-  const batchPath = path + "/" + batch.id;
-  watch(batchPath + "/pipeline-status", importFinished, async (result, current, usedFallback) => {
+  const batchPath = jobImportBatchPath(work.session.root, work.id, batch.id);
+  watch(jobImportPipelineStatusPath(work.session.root, work.id, batch.id), importFinished, async (result, current, usedFallback) => {
     const { message, tone } = formatImportSummary(result, usedFallback);
     notice(message, (result.batchStatus || result.status) === "failed", tone);
     if (work === job && byId("merge-panel").open) refreshMergeOptions();
@@ -1912,9 +1801,7 @@ async function refreshMergeOptions() {
   try {
     let cursor;
     do {
-      const query = new URLSearchParams({ limit: 100 });
-      if (cursor) query.set("cursor", cursor);
-      const result = await request(work.session, jobPath(work) + "/duplicate-candidates?" + query);
+      const result = await request(work.session, jobDuplicateCandidatesPath(work.session.root, work.id, { limit: 100, cursor }));
       if (work !== job || stamp !== mergeLoad) return;
       for (const item of result.items) duplicates.set(item.sourceCandidateId, item);
       cursor = result.nextCursor;
@@ -1946,7 +1833,7 @@ onSubmit(byId("merge-form"), async (data) => {
   const targetCandidateId = data.get("targetId");
   if (!sourceCandidateId || !targetCandidateId) throw Error("请选择两份候选人档案。");
   if (sourceCandidateId === targetCandidateId) throw Error("重复档案与保留主档案必须不同。");
-  await post(work.session, jobPath(work) + "/candidate-merge-reviews", {
+  await post(work.session, jobCandidateMergeReviewsPath(work.session.root, work.id), {
     sourceCandidateId, targetCandidateId, decision: data.get("decision"), reason: data.get("reason"),
   });
   if (work === job) {
@@ -1961,20 +1848,20 @@ byId("evaluation-select").addEventListener("change", () => runAction(async () =>
   const state = candidate;
   const stamp = ++state.evalLoad;
   const runId = byId("evaluation-select").value;
-  const evaluation = await request(state.work.session, applicationPath(state) + "/evaluations/" + runId);
+  const evaluation = await request(state.work.session, applicationEvaluationPath(state.work.session.root, state.item.id, runId));
   if (state !== candidate || stamp !== state.evalLoad) return;
   state.evaluation = evaluation;
   renderEvaluation(state);
 }));
 bindButton("evaluate", async () => {
   const state = candidate;
-  const path = applicationPath(state) + "/evaluations";
-  const accepted = await post(state.work.session, path, {
+  const root = state.work.session.root;
+  const accepted = await post(state.work.session, applicationEvaluationsPath(root, state.item.id), {
     jobVersion: state.work.currentVersion, expectedVersion: state.item.version,
   });
   if (state !== candidate) return;
   const watch = beginPoll("评估", state.work);
-  watch(path + "/" + accepted.runId, (run) => ["complete", "failed"].includes(run.status), async (result, current) => {
+  watch(applicationEvaluationPath(root, state.item.id, accepted.runId), (run) => ["complete", "failed"].includes(run.status), async (result, current) => {
     await refreshCandidate(candidate, accepted.runId);
     if (!current()) return;
     if (result.status === "failed") notice("评估失败，请查看评估详情。", true);
@@ -1984,7 +1871,7 @@ bindButton("evaluate", async () => {
 byId("withdraw").addEventListener("click", () => {
   const state = candidate;
   openReason("标记候选人已撤回", async (reason) => {
-    await post(state.work.session, jobPath(state.work) + "/applications/" + state.item.id + "/withdrawals",
+    await post(state.work.session, jobApplicationWithdrawalsPath(state.work.session.root, state.work.id, state.item.id),
       { expectedVersion: state.item.version, reason });
     await refreshCandidate(state);
     notice("撤回已记录。", false, "success");
@@ -1993,7 +1880,7 @@ byId("withdraw").addEventListener("click", () => {
 onSubmit(byId("routing-form"), async (data) => {
   const state = candidate;
   const current = state.routing.current;
-  await post(state.work.session, applicationPath(state) + "/routing-decisions", {
+  await post(state.work.session, applicationRoutingDecisionsPath(state.work.session.root, state.item.id), {
     runId: current.runId, previousDecisionId: current.id, expectedVersion: state.routing.version,
     route: data.get("route"), reason: data.get("reason"),
   });
@@ -2004,7 +1891,7 @@ onSubmit(byId("routing-form"), async (data) => {
 bindButton("more-routes", async () => {
   const state = candidate;
   const cursor = state.routing.nextCursor;
-  const data = await request(state.work.session, applicationPath(state) + "/routing-decisions?cursor=" + encodeURIComponent(cursor));
+  const data = await request(state.work.session, applicationRoutingDecisionsPath(state.work.session.root, state.item.id, { cursor }));
   if (state !== candidate || cursor !== state.routing.nextCursor) return;
   state.routing.items.push(...data.items);
   state.routing.nextCursor = data.nextCursor;
@@ -2013,7 +1900,7 @@ bindButton("more-routes", async () => {
 bindButton("more-questions", async () => {
   const state = candidate;
   const cursor = state.verification.nextCursor;
-  const data = await request(state.work.session, applicationPath(state) + "/verification-requests?cursor=" + encodeURIComponent(cursor));
+  const data = await request(state.work.session, applicationVerificationRequestsPath(state.work.session.root, state.item.id, { cursor }));
   if (state !== candidate || cursor !== state.verification.nextCursor) return;
   state.verification.items.push(...data.items);
   state.verification.nextCursor = data.nextCursor;
@@ -2021,7 +1908,7 @@ bindButton("more-questions", async () => {
 });
 onSubmit(byId("manual-evidence-form"), async (data) => {
   const state = candidate;
-  await post(state.work.session, applicationPath(state) + "/evidence", Object.fromEntries(data));
+  await post(state.work.session, applicationEvidenceListPath(state.work.session.root, state.item.id), Object.fromEntries(data));
   if (state === candidate) byId("manual-evidence-form").reset();
   await refreshCandidate(state);
   notice("人工证据已录入，可发起新评估。", false, "success");
@@ -2042,7 +1929,7 @@ onSubmit(reviewForm, async (data) => {
     payload.scoreRevisions = [{ scoreId: data.get("scoreId"), evidenceId: data.get("evidenceId"),
       revisedScore: Number(data.get("score")), reason }];
   }
-  await post(state.work.session, applicationPath(state) + "/reviews", payload);
+  await post(state.work.session, applicationReviewsPath(state.work.session.root, state.item.id), payload);
   if (state === candidate) {
     reviewForm.reset();
     byId("revision-inputs").hidden = true;
@@ -2074,7 +1961,6 @@ decisionForm.addEventListener("submit", async (event) => {
   }
   const { runId } = state.evaluation;
   const { session } = state.work;
-  const path = applicationPath(state);
   const review = state.latestReview;
   if (review?.decision === "reject") return;
   const payload = { runId, expectedVersion: state.item.version, decision, reason };
@@ -2083,7 +1969,7 @@ decisionForm.addEventListener("submit", async (event) => {
   decisionForm.inert = reviewForm.inert = true;
   try {
     try {
-      await post(session, path + "/decisions", payload);
+      await post(session, applicationDecisionsPath(session.root, state.item.id), payload);
       if (state === candidate) decisionForm.reset();
     } finally {
       await refreshCandidate(state);
@@ -2096,8 +1982,10 @@ decisionForm.addEventListener("submit", async (event) => {
   }
 });
 function createThread(state, data) {
-  return post(state.work.session, applicationPath(state) + "/threads", { accountId: data.get("account"),
-    standardTopics: data.getAll("topics") });
+  return post(state.work.session, applicationThreadsPath(state.work.session.root, state.item.id), {
+    accountId: data.get("account"),
+    standardTopics: data.getAll("topics"),
+  });
 }
 
 onSubmit(byId("thread-form"), async (data) => {

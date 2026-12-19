@@ -1,4 +1,6 @@
 import { api, byId, command, node, notice, onSubmit, statusPill, uploadFiles } from "./client.js";
+import { publicJobApplicationsPath, publicJobPath } from "./api.js";
+import { receiptStates } from "./domain.js";
 
 let token;
 let initStamp = 0;
@@ -28,14 +30,9 @@ window.addEventListener("pagehide", () => {
 });
 window.addEventListener("pageshow", () => { inactive = false; });
 const key = location.pathname.split("/").pop();
-const scope = "/api/v1/public/jobs/" + encodeURIComponent(key);
+const scope = publicJobPath(key);
 const emailPattern = /^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/;
 const timeFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" });
-const receiptStates = {
-  processing: { label: "简历处理中。", tone: "info" },
-  received: { label: "申请已接收。", tone: "success" },
-  unable_to_process: { label: "暂无法解析简历，请联系招聘方。", tone: "danger" },
-};
 
 let job;
 let receipt;
@@ -174,7 +171,7 @@ onSubmit(form, async (data) => {
     notice("正在上传简历。", false, "info");
     staged = { fileVersion, email, manifest: await uploadFiles(scope, token, [file]), requestKey: command() };
   }
-  receipt = await api(scope + "/applications", token, {
+  receipt = await api(publicJobApplicationsPath(key), token, {
     method: "POST", key: staged.requestKey, data: {
       ...staged.manifest, contact: { email }, privacyNoticeVersion: job.privacyNoticeVersion,
     },

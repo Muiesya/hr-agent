@@ -9,7 +9,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
-from starlette.datastructures import Headers
+from starlette.datastructures import Headers, MutableHeaders
 from starlette.middleware.gzip import GZipMiddleware
 
 from .ingest import IntakeError
@@ -77,10 +77,41 @@ def request_error(code, http_status):
 class RangeAwareGZipMiddleware(GZipMiddleware):
     async def __call__(self, scope, receive, send):
         # FileResponse calculates byte ranges for the original representation.
-        if scope["type"] == "http" and "range" in Headers(scope=scope):
+        if scope["type"] != "http" or "range" in Headers(scope=scope):
             await self.app(scope, receive, send)
             return
-        await super().__call__(scope, receive, send)
+
+        async def select_compression(scope, receive, send_compressed):
+            send_response = send_compressed
+
+            async def send_message(message):
+                nonlocal send_response
+                if message["type"] == "http.response.start":
+                    headers = Headers(raw=message["headers"])
+                    media_type = headers.get("content-type", "").partition(";")[0].strip().lower()
+                    disposition = headers.get("content-disposition", "").partition(";")[0].strip().lower()
+                    if (
+                        message["status"] == 206
+                        or disposition == "attachment"
+                        or media_type in {"application/pdf", "application/zip"}
+                        or media_type.startswith(("application/vnd.openxmlformats-officedocument.", "image/"))
+                    ):
+                        send_response = send
+                await send_response(message)
+
+            await self.app(scope, receive, send_message)
+
+        async def send_deduplicated_vary(message):
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                vary = headers.get("vary")
+                if vary:
+                    # Static files may already vary on Accept-Encoding before Starlette adds it.
+                    headers["Vary"] = ", ".join(dict.fromkeys(token.strip() for token in vary.split(",")))
+            await send(message)
+
+        gzip = GZipMiddleware(select_compression, self.minimum_size, self.compresslevel)
+        await gzip(scope, receive, send_deduplicated_vary)
 
 
 def create_app(service, tokens, evaluation=None, routing=None, hr_review=None, communications=None, jobs=None, *, erasure=None, admin=None,
@@ -94,7 +125,7 @@ def create_app(service, tokens, evaluation=None, routing=None, hr_review=None, c
             auto_pipeline.stop()
 
     app = FastAPI(title="HR Agent Intake", lifespan=lifespan if auto_pipeline is not None else None)
-    app.add_middleware(RangeAwareGZipMiddleware, minimum_size=1024)
+    app.add_middleware(RangeAwareGZipMiddleware, minimum_size=1024, compresslevel=5)
     hr_scope = "/api/v1/organizations/{org_id}/jobs/{job_id}"
     public_scope = "/api/v1/public/jobs/{public_job_key}"
 

@@ -1,6 +1,8 @@
 from hashlib import sha256
+from types import SimpleNamespace
 
 import pytest
+from fastapi.responses import FileResponse
 from fastapi.testclient import TestClient
 
 from hr_agent import web_views
@@ -39,13 +41,44 @@ def test_small_response_is_not_gzipped(client):
     assert "Content-Encoding" not in response.headers
 
 
+@pytest.mark.parametrize(("media_type", "disposition"), [
+    ("application/pdf", None),
+    ("application/vnd.openxmlformats-officedocument.wordprocessingml.document", None),
+    ("application/zip", None),
+    ("image/png", None),
+    ("text/plain", 'Attachment; filename="notes.txt"'),
+])
+def test_downloads_skip_gzip_for_compressed_types_and_attachments(tmp_path, media_type, disposition):
+    content = b"download contents\n" * 8192
+    path = tmp_path / "download"
+    path.write_bytes(content)
+    app = create_app(None, None)
+
+    @app.get("/download")
+    def download():
+        headers = {"Content-Disposition": disposition} if disposition else None
+        return FileResponse(path, media_type=media_type, headers=headers)
+
+    with TestClient(app) as client:
+        response = client.get("/download", headers={"Accept-Encoding": "gzip"})
+    assert response.status_code == 200
+    assert "Content-Encoding" not in response.headers
+    assert response.headers["Content-Length"] == str(len(content))
+    assert response.content == content
+
+
 def test_byte_ranges_preserve_the_identity_representation(client):
     content = (web_views.WEB / "styles.css").read_bytes()
     response = client.get("/assets/styles.css", headers={"Accept-Encoding": "gzip", "Range": "bytes=0-2047"})
     assert response.status_code == 206
     assert response.headers["Content-Range"] == f"bytes 0-2047/{len(content)}"
     assert "Content-Encoding" not in response.headers
+    assert response.headers["Vary"] == "Accept-Encoding"
     assert response.content == content[:2048]
+
+    head = client.head("/assets/styles.css")
+    assert head.status_code == 200
+    assert head.headers["Vary"] == "Accept-Encoding"
 
 
 @pytest.mark.parametrize(("page", "entry"), [("/", "workbench.js"), ("/apply/example", "apply.js")])
@@ -120,3 +153,27 @@ def test_asset_edit_changes_the_version_and_invalidates_the_old_url(tmp_path, mo
         assert stale.content == updated
         assert stale.headers["Cache-Control"] == "no-cache"
         assert client.get(new_url).headers["Cache-Control"] == "public, max-age=31536000, immutable"
+
+
+def test_replacement_inode_invalidates_cached_asset_version(tmp_path):
+    asset = tmp_path / "styles.css"
+    asset.write_bytes(b"old")
+    original = asset.stat()
+    version = web_views.asset_version(asset, original)
+
+    asset.write_bytes(b"new")
+    replaced = SimpleNamespace(st_mtime_ns=original.st_mtime_ns, st_ctime_ns=original.st_ctime_ns,
+                               st_size=original.st_size, st_ino=original.st_ino + 1)
+    assert web_views.asset_version(asset, replaced) == sha256(b"new").hexdigest()[:12]
+    assert web_views.asset_version(asset, replaced) != version
+
+
+@pytest.mark.parametrize("template", ["../outside.html", "index.html"])
+def test_render_page_rejects_paths_outside_web_directory(tmp_path, template):
+    web = tmp_path / "web"
+    web.mkdir()
+    (tmp_path / "outside.html").write_text("outside", encoding="utf-8")
+    (web / "index.html").write_text('<script src="/assets/../outside.html"></script>', encoding="utf-8")
+
+    with pytest.raises(ValueError, match="Path outside web directory"):
+        web_views.render_page(template, web)

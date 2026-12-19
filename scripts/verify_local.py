@@ -71,6 +71,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if (args.role or args.admin_role or args.erasure_role) and not args.migrate:
         parser.error("role options require --migrate")
+    if args.browser and not os.getenv("HR_AGENT_TEST_DSN"):
+        parser.error("--browser requires HR_AGENT_TEST_DSN")
 
     run_step("Python compilation", "-m", "compileall", "-q", "hr_agent", "tests")
     run_step("frontend static checks", "scripts/check_frontend_static.py")

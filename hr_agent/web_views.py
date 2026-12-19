@@ -21,21 +21,30 @@ IMMUTABLE = "public, max-age=31536000, immutable"
 
 
 @lru_cache(maxsize=128)
-def _content_version(path, mtime_ns, ctime_ns, size):
+def _content_version(path, mtime_ns, ctime_ns, size, inode):
     # File metadata invalidates the cached digest when an asset changes.
     return sha256(path.read_bytes()).hexdigest()[:12]
 
 
 def asset_version(path, stat_result):
-    return _content_version(path, stat_result.st_mtime_ns, stat_result.st_ctime_ns, stat_result.st_size)
+    return _content_version(path, stat_result.st_mtime_ns, stat_result.st_ctime_ns,
+                            stat_result.st_size, stat_result.st_ino)
 
 
 def render_page(template, directory):
+    directory = directory.resolve()
+
+    def resolve_web_path(name):
+        path = (directory / name).resolve()
+        if not path.is_relative_to(directory):
+            raise ValueError(f"Path outside web directory: {name}")
+        return path
+
     def version_reference(match):
-        path = (directory / match[1]).resolve()
+        path = resolve_web_path(match[1])
         return f"{match[0]}?v={asset_version(path, path.stat())}"
 
-    markup = (directory / template).read_text(encoding="utf-8")
+    markup = resolve_web_path(template).read_text(encoding="utf-8")
     return HTMLResponse(ASSET_REFERENCE.sub(version_reference, markup), headers=HEADERS)
 
 
@@ -50,8 +59,6 @@ class VersionedAssets(StaticFiles):
             response.headers["Cache-Control"] = (
                 IMMUTABLE if len(versions) == 1 and versions[0] == asset_version(path, stat_result) else "no-cache"
             )
-        # GZipMiddleware adds this when it sees a compressible body.
-        if response.status_code == 304 or scope["method"] == "HEAD":
             response.headers.add_vary_header("Accept-Encoding")
         return response
 

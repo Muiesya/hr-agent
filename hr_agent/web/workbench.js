@@ -1,5 +1,6 @@
 import { api, byId, formatTraceId, node, notice, onSubmit, skeletonStack, statusPill, svgIcon, uploadFiles } from "./client.js";
 import { createPollRegistry } from "./polling.js";
+import { createMountedRuleEditor, createRuleEditor } from "./rule-editor.js";
 import {
   AUTH_LOGOUT_PATH,
   AUTH_SESSION_PATH,
@@ -48,18 +49,13 @@ import {
   auditNames,
   auditObjectTypes,
   auditReasons,
-  balancedWeights,
   computeHighlightSegments,
   computeWeightedScore,
-  defaultFields,
-  defaultRubric,
-  distributeEqualWeights,
   draftStatusBadge,
   filters,
   formatImportSummary,
   importFinished,
   kinds,
-  lines,
   readableReason,
   results,
   routeNames,
@@ -1151,88 +1147,54 @@ async function enterWorkbench({ orgId, token, csrfToken }) {
   notice("工作台已连接。", false, "success");
 }
 
-function addEditorRow(kind, existing = null, prefix = "") {
-  const uid = ++fieldUid;
-  const template = byId(kind === "hard" ? "hard-rule-template" : "dimension-template");
-  const row = template.content.firstElementChild.cloneNode(true);
-  const control = (name) => row.querySelector('[data-field="' + name + '"]');
-  for (const field of row.querySelectorAll("[data-field]")) {
-    const fieldName = field.dataset.field;
-    field.id = kind + "-" + fieldName + "-" + uid;
-    const label = row.querySelector('[data-label-for="' + fieldName + '"]');
-    if (label) label.htmlFor = field.id;
-  }
-  if (kind === "hard") {
-    control("description").value = existing?.description || "";
-    control("accept").value = existing?.accept?.join("\n") || "";
-    control("reject").value = existing?.reject?.join("\n") || "";
-    control("matchMode").value = existing ? (existing.matchMode || "exact") : "token";
-    if (existing) {
-      row.dataset.existing = "yes";
-      row.dataset.fields = JSON.stringify(existing.fields || []);
-      row.dataset.keyEvidence = existing.keyEvidence ? "yes" : "no";
-    }
-  } else {
-    control("name").value = existing ? existing.name ?? "" : "项目能力";
-    control("rubric").value = existing ? existing.rubric ?? "" : defaultRubric;
-    const weight = existing ? existing.weight : 1;
-    control("weight").value = weight == null ? "" : Number((weight * 100).toFixed(2));
-  }
-  row.querySelector("[data-remove]").addEventListener("click", () => {
-    row.remove();
-    if (!prefix) editor.rulesDirty = editor.dirty = true;
-    updateWeight(prefix);
-  });
-  byId(prefix + (kind === "hard" ? "hard-rules" : "job-dimensions")).append(row);
-  return row;
-}
+const jobRuleEditor = createRuleEditor({
+  hardRules: byId("hard-rules"),
+  dimensions: byId("job-dimensions"),
+  addHardRule: byId("add-hard-rule"),
+  addDimension: byId("add-dimension"),
+  equalizeWeights: byId("equalize-weights"),
+  weightTotal: byId("weight-total"),
+  weightError: byId("weight-error"),
+  preferred: byId("job-form-preferred"),
+  bonus: byId("job-form-bonus"),
+  hardRuleTemplate: byId("hard-rule-template"),
+  dimensionTemplate: byId("dimension-template"),
+}, {
+  nextId: () => ++fieldUid,
+  onDirty: () => {
+    if (editor) editor.rulesDirty = editor.dirty = true;
+  },
+  onWeightChange: ({ balanced }) => {
+    byId("save-job").disabled = !balanced;
+  },
+});
 
-function weightTotal(prefix) {
-  return Array.from(byId(prefix + "job-dimensions").querySelectorAll('[data-field="weight"]'))
-    .reduce((sum, field) => sum + Number(field.value), 0);
-}
-
-function equalizeWeights(prefix) {
-  const fields = byId(prefix + "job-dimensions").querySelectorAll('[data-field="weight"]');
-  if (!fields.length) return;
-  const weights = distributeEqualWeights(fields.length);
-  fields.forEach((field, index) => {
-    field.value = weights[index];
-  });
-  if (!prefix) editor.rulesDirty = editor.dirty = true;
-  updateWeight(prefix);
-}
-
-function updateWeight(prefix = "") {
-  const total = weightTotal(prefix);
-  const balanced = balancedWeights(total);
-  byId(prefix + "weight-total").textContent = "权重合计 " + Number(total.toFixed(2)) + "%（须达到 100%）";
-  if (!prefix) byId("save-job").disabled = !balanced;
-  byId(prefix + "weight-error").hidden = balanced;
-}
+const TEMPLATE_EDITOR_IDS = {
+  root: "template-rules",
+  hardRules: "template-hard-rules",
+  dimensions: "template-job-dimensions",
+  addHardRule: "template-add-hard-rule",
+  addDimension: "template-add-dimension",
+  equalizeWeights: "template-equalize-weights",
+  weightTotal: "template-weight-total",
+  weightError: "template-weight-error",
+  preferred: "template-job-form-preferred",
+  bonus: "template-job-form-bonus",
+};
 
 const templateSelect = byId("job-template");
 const templateStatus = byId("template-status");
 
 function fillRules(details) {
   editor.rulesDirty = false;
-  const form = byId("job-form");
-  byId("hard-rules").replaceChildren();
-  byId("job-dimensions").replaceChildren();
-  const requirements = details?.requirements || [];
-  const hard = requirements.filter((item) => item.kind === "required");
-  for (const item of hard.length ? hard : [null]) addEditorRow("hard", item);
-  for (const item of details?.dimensions?.length ? details.dimensions : [null]) addEditorRow("dimension", item);
-  for (const kind of ["preferred", "bonus"]) {
-    form.elements[kind].value = requirements.filter((item) => item.kind === kind).map((item) => item.description).join("\n");
-  }
-  updateWeight();
+  jobRuleEditor.fill(details);
 }
 
 const templateList = byId("template-list");
 const templateResult = byId("template-result");
 const templateDialog = byId("template-dialog");
 const templateForm = byId("template-form");
+let templateRuleEditor = null;
 
 function renderTemplate(state, item) {
   const card = node("article", undefined, "assessment");
@@ -1271,19 +1233,15 @@ function renderTemplate(state, item) {
   templateList.append(card);
 }
 
-// Clone the empty job controls once, before any job or template data is loaded.
-const templateRules = byId("template-rules");
-for (const id of ["hard-rules", "job-dimensions"]) {
-  const group = byId(id).closest("fieldset").cloneNode(true);
-  for (const field of group.querySelectorAll("[id]")) field.id = "template-" + field.id;
-  for (const label of group.querySelectorAll("label[for]")) label.htmlFor = "template-" + label.htmlFor;
-  templateRules.append(group);
+function unmountTemplateRuleEditor() {
+  templateRuleEditor?.unmount();
+  templateRuleEditor = null;
 }
 
 function closeTemplate() {
   templateDialog.close();
   templateForm.reset();
-  templateRules.remove();
+  unmountTemplateRuleEditor();
 }
 
 function openTemplate(copy) {
@@ -1295,8 +1253,9 @@ function openTemplate(copy) {
     const error = byId("job-error");
     error.hidden = true;
     try {
-      const { requirements, dimensions } = readRules(new FormData(byId("job-form")),
-        editor.templates.get(templateSelect.value) || editor.work?.details);
+      const { requirements, dimensions } = jobRuleEditor.read(
+        editor.templates.get(templateSelect.value) || editor.work?.details,
+      );
       const names = (kind) => requirements.filter((item) => item.kind === kind).map((item) => item.description);
       const hard = names("required");
       preview.append(node("p", "硬性条件 " + hard.length + " 项 " + hard.join("、")),
@@ -1309,18 +1268,20 @@ function openTemplate(copy) {
       return;
     }
   }
-  preview.before(templateRules);
+  unmountTemplateRuleEditor();
   templateForm.reset();
   templateResult.textContent = "";
   byId("template-error").hidden = true;
   byId("template-title").textContent = copy ? "另存为规则模板" : "新建规则模板";
-  templateRules.hidden = copy;
-  byId("template-hard-rules").replaceChildren();
-  byId("template-job-dimensions").replaceChildren();
   if (!copy) {
-    addEditorRow("hard", null, "template-");
-    addEditorRow("dimension", null, "template-");
-    updateWeight("template-");
+    templateRuleEditor = createMountedRuleEditor({
+      ids: TEMPLATE_EDITOR_IDS,
+      hardRuleTemplate: byId("hard-rule-template"),
+      dimensionTemplate: byId("dimension-template"),
+      nextId: () => ++fieldUid,
+    });
+    templateRuleEditor.mountBefore(preview);
+    templateRuleEditor.resetDefaults();
   }
   templateDialog.showModal();
 }
@@ -1332,10 +1293,7 @@ templateDialog.addEventListener("cancel", (event) => {
   event.preventDefault();
   if (!byId("create-template").disabled) closeTemplate();
 });
-templateForm.addEventListener("input", (event) => {
-  if (event.target?.matches?.('[data-field="weight"]')) updateWeight("template-");
-});
-onSubmit(templateForm, async (values) => {
+onSubmit(templateForm, async () => {
   const state = editor;
   const errorNotice = byId("template-error");
   errorNotice.hidden = true;
@@ -1348,12 +1306,13 @@ onSubmit(templateForm, async (values) => {
       throw Error("请填写模板名称。");
     }
     const description = byId("template-description").value.trim();
-    const rules = templateRules.hidden
-      ? readRules(new FormData(byId("job-form")), state.templates.get(templateSelect.value) || state.work?.details)
-      : readRules(values, null, "template-");
+    const copying = !templateRuleEditor;
+    const rules = copying
+      ? jobRuleEditor.read(state.templates.get(templateSelect.value) || state.work?.details)
+      : templateRuleEditor.read();
     await post(state.connection, jobRuleTemplatesPath(state.connection.root), { name, description, ...rules });
     if (editor !== state || session !== state.connection) return;
-    if (templateRules.hidden) state.rulesDirty = false;
+    if (copying) state.rulesDirty = false;
     closeTemplate();
     templateResult.textContent = "模板已保存。";
     await loadTemplates(state);
@@ -1474,7 +1433,7 @@ function openJobDialog(work = null) {
     form.elements.salaryMax.value = details.salaryRange?.max ?? "";
   }
   byId("job-error").hidden = true;
-  updateWeight();
+  jobRuleEditor.updateWeight();
   byId("job-dialog").showModal();
 }
 
@@ -1482,60 +1441,9 @@ function jobPayload(values, prior) {
   const min = values.get("salaryMin");
   const max = values.get("salaryMax");
   if ((min === "") !== (max === "") || (min !== "" && +min > +max)) throw Error("请填写完整、顺序正确的薪资范围。");
-  const rules = readRules(values, prior);
+  const rules = jobRuleEditor.read(prior);
   return { title: values.get("title"), jd: values.get("jd"), openings: Number(values.get("openings")),
     salaryRange: min === "" ? null : { min: Number(min), max: Number(max) }, ...rules };
-}
-
-function invalidRule(field, message) {
-  const details = field.closest("details");
-  if (details) details.open = true;
-  field.focus();
-  throw Error(message);
-}
-
-function readRules(values, prior, prefix = "") {
-  const read = (row, key) => row.querySelector('[data-field="' + key + '"]').value.trim();
-  const requirements = [];
-  for (const row of byId(prefix + "hard-rules").children) {
-    const description = read(row, "description");
-    const accept = lines(read(row, "accept"));
-    const reject = lines(read(row, "reject"));
-    if (!description && !accept.length && !reject.length) continue;
-    if (!description) invalidRule(row.querySelector('[data-field="description"]'), "请填写硬性技能描述。");
-    if (!accept.length && (row.dataset.existing !== "yes" || reject.length || read(row, "matchMode") !== "exact")) {
-      accept.push(description);
-    }
-    if (accept.length > 20 || reject.length > 20 || [...accept, ...reject].some((item) => item.length > 500)) {
-      invalidRule(row.querySelector('[data-field="accept"]'), "命中关键词和排除关键词各限 20 项，每项最多 500 字。");
-    }
-    const fields = row.dataset.fields ? JSON.parse(row.dataset.fields) : defaultFields;
-    requirements.push({ kind: "required", description, keyEvidence: row.dataset.keyEvidence === "yes",
-      accept, reject, fields: accept.length ? fields.length ? fields : defaultFields : [], matchMode: read(row, "matchMode") });
-  }
-  for (const kind of ["preferred", "bonus"]) {
-    for (const description of lines(values.get(kind))) {
-      const existing = prior?.requirements.find((item) => item.kind === kind && item.description === description);
-      requirements.push({ kind, description, keyEvidence: existing?.keyEvidence || false });
-    }
-  }
-  const names = new Set();
-  const rows = byId(prefix + "job-dimensions").children;
-  if (!rows.length) invalidRule(byId(prefix + "add-dimension"), "请至少添加一项评分维度。");
-  const dimensions = Array.from(rows, (row) => {
-    const name = read(row, "name");
-    const rubric = read(row, "rubric");
-    const pct = Number(read(row, "weight"));
-    if (!name || !rubric) invalidRule(row.querySelector(name ? '[data-field="rubric"]' : '[data-field="name"]'),
-      "请填写维度名称和评分依据。");
-    if (names.has(name.toLowerCase())) invalidRule(row.querySelector('[data-field="name"]'), "评分维度名称不能重复。");
-    names.add(name.toLowerCase());
-    const weight = Number((pct / 100).toFixed(6));
-    if (!weight || pct <= 0 || pct > 100) invalidRule(row.querySelector('[data-field="weight"]'), "维度权重须大于 0 且不超过 100%。");
-    return { name, weight, rubric };
-  });
-  if (!balancedWeights(weightTotal(prefix))) invalidRule(rows[0].querySelector('[data-field="weight"]'), "评分维度权重合计须为 100%。");
-  return { requirements, dimensions };
 }
 
 byId("new-job").addEventListener("click", () => openJobDialog());
@@ -1557,24 +1465,11 @@ byId("template-name").addEventListener("invalid", (event) => {
   byId("template-error").hidden = false;
 });
 byId("template-name").addEventListener("input", (event) => event.target.removeAttribute("aria-invalid"));
-for (const prefix of ["", "template-"]) {
-  byId(prefix + "equalize-weights").addEventListener("click", () => equalizeWeights(prefix));
-}
 byId("job-form").addEventListener("input", (event) => {
+  if (!editor) return;
   if (event.target?.matches?.("[data-field], [name=preferred], [name=bonus]")) editor.rulesDirty = true;
   editor.dirty = true;
-  if (event.target?.matches?.('[data-field="weight"]')) updateWeight();
 });
-for (const [id, kind] of [["add-hard-rule", "hard"], ["add-dimension", "dimension"]]) {
-  for (const prefix of ["", "template-"]) {
-    byId(prefix + id).addEventListener("click", () => {
-      if (!prefix) editor.rulesDirty = editor.dirty = true;
-      addEditorRow(kind, kind === "dimension" ? {} : null, prefix).querySelector("input").focus();
-      updateWeight(prefix);
-    });
-  }
-}
-templateRules.remove();
 onSubmit(byId("job-form"), async (values) => {
   const { connection, work } = editor;
   const errorNotice = byId("job-error");

@@ -178,6 +178,12 @@ export function applicationTone(item) {
   return toneFor("application", item?.status);
 }
 
+export function applicationStatusBadge(item) {
+  const active = item?.status === "active";
+  const label = active ? routeNames[item.activeRoute] || "资料待评估" : statuses[item?.status] || "状态待确认";
+  return { label, tone: applicationTone(item) };
+}
+
 export function draftStatusBadge(draft) {
   const denied = draft.approvalDecision === "denied" && draft.status === "draft";
   const approved = draft.status === "draft" && !denied && Boolean(draft.approvalId || draft.approvalDecision === "approved");
@@ -202,8 +208,8 @@ export function summarizeRouteCounts(items) {
   return counts;
 }
 
-export function computeWeightedScore({ work, evaluation, item }) {
-  if (!evaluation || evaluation.jobVersion !== work?.details?.version) return null;
+export function computeWeightedScore({ work, evaluation, item } = {}) {
+  if (!evaluation || !work?.details || evaluation.jobVersion !== work.details.version) return null;
   const latest = (item?.reviews || []).find((entry) => entry.runId === evaluation.runId);
   const changes = latest && latest.decision !== "reject" ? latest.scoreRevisions || [] : [];
   const revisions = new Map(changes.map((entry) => [entry.scoreId, entry.revisedScore]));
@@ -250,24 +256,29 @@ export function formatImportSummary(result, usedFallback = false) {
   return { message, tone: parsing.length || screening.length || usedFallback ? "warning" : "success" };
 }
 
-export function importFinished(result, poll) {
-  if (!result.batchStatus) return ["processed", "failed"].includes(result.status);
+export function importFinished(result, emptyChecks = 0) {
+  if (!result) return { finished: false, emptyChecks: 0 };
+  if (!result.batchStatus) {
+    return { finished: ["processed", "failed"].includes(result.status), emptyChecks: 0 };
+  }
   const { batchStatus, summary, items } = result;
-  const busy = summary.tasksQueued || summary.tasksRunning;
+  const busy = Boolean(summary?.tasksQueued || summary?.tasksRunning);
   if (busy || batchStatus !== "processed") {
-    poll.emptyChecks = 0;
-    return !busy && batchStatus === "failed";
+    return { finished: !busy && batchStatus === "failed", emptyChecks: 0 };
   }
   // Sparse resumes can still be screened. Unresolved identity conflicts cannot.
-  const screenable = items.filter((file) =>
+  const entries = Array.isArray(items) ? items : [];
+  const screenable = entries.filter((file) =>
     file.status === "parsed" || file.errorCode === "insufficient_extractable_data");
   if (screenable.length && screenable.every((file) => !file.taskStatus)) {
     // Allow scheduling to catch up. Three empty checks also bound the wait for draft jobs or disabled automation.
-    poll.emptyChecks = (poll.emptyChecks || 0) + 1;
-    return poll.emptyChecks >= 3;
+    const nextEmptyChecks = emptyChecks + 1;
+    return { finished: nextEmptyChecks >= 3, emptyChecks: nextEmptyChecks };
   }
-  poll.emptyChecks = 0;
-  return screenable.every((file) => ["succeeded", "failed", "paused", "cancelled"].includes(file.taskStatus));
+  return {
+    finished: screenable.every((file) => ["succeeded", "failed", "paused", "cancelled"].includes(file.taskStatus)),
+    emptyChecks: 0,
+  };
 }
 
 export function computeHighlightSegments(excerpt, terms, locator) {

@@ -45,7 +45,7 @@ import {
 } from "./api.js";
 import {
   advanceReason,
-  applicationTone,
+  applicationStatusBadge,
   auditNames,
   auditObjectTypes,
   auditReasons,
@@ -124,7 +124,7 @@ function stopPolling() {
 
 function beginPoll(kind, work, onProgress) {
   const channel = pollRegistry.claim(kind);
-  const poll = { usedFallback: false, emptyChecks: 0 };
+  const poll = { usedFallback: false };
   return (path, terminal, finish, fallback) => {
     if (!channel.isOwned() || job !== work) return;
     notice(kind + "已提交，正在等待处理。");
@@ -351,10 +351,9 @@ function updateFilters(values) {
 }
 
 function updateCandidateRow(button, item, work) {
-  const active = item.status === "active";
-  const detail = active ? routeNames[item.activeRoute] || "资料待评估" : statuses[item.status];
-  button.replaceChildren(item.displayName || "候选人 " + item.candidateId, " ", pill(detail, applicationTone(item)));
-  if (active && item.decision === "hold") button.append(pill("暂缓", "warning"));
+  const badge = applicationStatusBadge(item);
+  button.replaceChildren(item.displayName || "候选人 " + item.candidateId, " ", pill(badge.label, badge.tone));
+  if (item.status === "active" && item.decision === "hold") button.append(pill("暂缓", "warning"));
   const meta = node("span", undefined, "candidate-row-meta");
   button.append(meta);
   renderMetrics(meta, work.candidateMetrics.get(item.id));
@@ -503,13 +502,11 @@ async function selectCandidate(work, id, preferredRun = null, { refreshList = fa
     const state = { work, item, evaluation, history: history.items, routing, verification, mailLoad: 0, evalLoad: 0 };
     candidate = state;
     panel.hidden = false;
-    const active = item.status === "active";
+    const badge = applicationStatusBadge(item);
     byId("candidate-name").textContent = item.displayName || "候选人 " + item.candidateId;
     byId("candidate-contact").textContent = item.contactEmail || item.resumeEmail || "";
     byId("candidate-id").textContent = "编号 #" + item.candidateId;
-    byId("candidate-route").replaceChildren(
-      pill(active ? routeNames[item.activeRoute] || "资料待评估" : statuses[item.status], applicationTone(item)),
-    );
+    byId("candidate-route").replaceChildren(pill(badge.label, badge.tone));
     byId("evaluate").hidden = item.status === "withdrawn" || !work.currentVersion;
     byId("evaluate-action").hidden = byId("evaluate").hidden;
     byId("withdraw-zone").hidden = item.status === "withdrawn";
@@ -1642,12 +1639,22 @@ onSubmit(byId("upload-form"), async (data) => {
   });
   byId("upload-form").reset();
   const batchPath = jobImportBatchPath(work.session.root, work.id, batch.id);
-  watch(jobImportPipelineStatusPath(work.session.root, work.id, batch.id), importFinished, async (result, current, usedFallback) => {
-    const { message, tone } = formatImportSummary(result, usedFallback);
-    notice(message, (result.batchStatus || result.status) === "failed", tone);
-    if (work === job && byId("merge-panel").open) refreshMergeOptions();
-    await loadCandidates(work);
-  }, batchPath);
+  let emptyChecks = 0;
+  watch(
+    jobImportPipelineStatusPath(work.session.root, work.id, batch.id),
+    (result) => {
+      const check = importFinished(result, emptyChecks);
+      emptyChecks = check.emptyChecks;
+      return check.finished;
+    },
+    async (result, current, usedFallback) => {
+      const { message, tone } = formatImportSummary(result, usedFallback);
+      notice(message, (result.batchStatus || result.status) === "failed", tone);
+      if (work === job && byId("merge-panel").open) refreshMergeOptions();
+      await loadCandidates(work);
+    },
+    batchPath,
+  );
 });
 let mergeLoad = 0;
 const mergeSource = byId("merge-source");

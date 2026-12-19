@@ -162,5 +162,55 @@ describe("sameOrigin and createWorkbenchClient", () => {
     }));
     assert.equal(staleErr.handled, true);
     assert.equal(unauthorizedCalls, 1);
+
+    const bearer = { root: "/api/v1/organizations/4", token: "bearer-tok" };
+    current = bearer;
+    const bearerErr = Object.assign(new Error("unauthorized"), { status: 401 });
+    await assert.rejects(() => client.authenticated(bearer, async () => { throw bearerErr; }));
+    assert.equal(bearerErr.handled, undefined);
+    assert.equal(unauthorizedCalls, 1);
+  });
+
+  it("enforces sameOrigin and forwards auth, CSRF, and Idempotency-Key in request() and post()", async () => {
+    const originalFetch = globalThis.fetch;
+    const calls = [];
+    globalThis.fetch = async (url, init) => {
+      calls.push({ url, init });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true }),
+      };
+    };
+    try {
+      const csrfSession = { root: "/api/v1/organizations/1", csrfToken: "csrf-xyz" };
+      let current = csrfSession;
+      const client = createWorkbenchClient({
+        getSession: () => current,
+        onUnauthorized: () => {},
+        origin: "https://hr.example",
+      });
+
+      assert.throws(() => client.request(csrfSession, "https://evil.example/api/v1/jobs"), /无法访问此地址/);
+      assert.equal(calls.length, 0);
+
+      await client.post(csrfSession, "/api/v1/organizations/1/jobs", { title: "后端工程师" });
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].url, "https://hr.example/api/v1/organizations/1/jobs");
+      assert.equal(calls[0].init.method, "POST");
+      assert.equal(calls[0].init.headers.get("X-CSRF-Token"), "csrf-xyz");
+      assert.match(calls[0].init.headers.get("Idempotency-Key"), /^[0-9a-f-]{36}$/i);
+      assert.equal(calls[0].init.headers.get("Content-Type"), "application/json");
+      assert.equal(calls[0].init.body, JSON.stringify({ title: "后端工程师" }));
+
+      const bearerSession = { root: "/api/v1/organizations/1", token: "tok-123" };
+      current = bearerSession;
+      await client.request(bearerSession, "/api/v1/organizations/1/jobs");
+      assert.equal(calls.length, 2);
+      assert.equal(calls[1].init.headers.get("Authorization"), "Bearer tok-123");
+      assert.equal(calls[1].init.headers.get("X-CSRF-Token"), null);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

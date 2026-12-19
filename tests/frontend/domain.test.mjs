@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  applicationStatusBadge,
   applicationTone,
   balancedWeights,
   computeHighlightSegments,
@@ -17,7 +18,12 @@ import {
 } from "../../hr_agent/web/domain.js";
 
 describe("computeWeightedScore", () => {
-  it("returns null on empty dimensions or job version mismatch", () => {
+  it("returns null on empty dimensions, missing inputs, or job version mismatch", () => {
+    assert.equal(computeWeightedScore(), null);
+    assert.equal(computeWeightedScore({}), null);
+    assert.equal(computeWeightedScore({ work: null, evaluation: {} }), null);
+    assert.equal(computeWeightedScore({ work: { details: null }, evaluation: { jobVersion: undefined } }), null);
+
     const work = { details: { version: 2, dimensions: [] } };
     assert.equal(
       computeWeightedScore({ work, evaluation: { runId: "r1", jobVersion: 2, dimensions: [] }, item: { reviews: [] } }),
@@ -105,7 +111,42 @@ describe("computeWeightedScore", () => {
     );
   });
 
-  it("applies score revisions only from the latest non-rejected review for that run", () => {
+  it("includes valid score 0 in weighted average", () => {
+    const work = {
+      details: {
+        version: 1,
+        dimensions: [
+          { id: "d1", weight: 0.5 },
+          { id: "d2", weight: 0.5 },
+        ],
+      },
+    };
+    assert.equal(
+      computeWeightedScore({
+        work,
+        evaluation: {
+          runId: "r1",
+          jobVersion: 1,
+          dimensions: [
+            { id: "d1", scoreId: "s1", score: 0 },
+            { id: "d2", scoreId: "s2", score: 80 },
+          ],
+        },
+        item: { reviews: [] },
+      }),
+      40,
+    );
+    assert.equal(
+      computeWeightedScore({
+        work: { details: { version: 1, dimensions: [{ id: "d1", weight: 1 }] } },
+        evaluation: { runId: "r1", jobVersion: 1, dimensions: [{ id: "d1", scoreId: "s1", score: 0 }] },
+        item: { reviews: [] },
+      }),
+      0,
+    );
+  });
+
+  it("applies score revisions only from the latest non-rejected review matching runId", () => {
     const work = {
       details: {
         version: 1,
@@ -129,7 +170,9 @@ describe("computeWeightedScore", () => {
         evaluation,
         item: {
           reviews: [
+            { runId: "r3", decision: "revise", scoreRevisions: [{ scoreId: "s1", revisedScore: 100 }] },
             { runId: "r2", decision: "revise", scoreRevisions: [{ scoreId: "s1", revisedScore: 90 }] },
+            { runId: "r1", decision: "revise", scoreRevisions: [{ scoreId: "s2", revisedScore: 10 }] },
           ],
         },
       }),
@@ -211,8 +254,39 @@ describe("status and result tone mapping", () => {
     assert.equal(toneFor("task", "running"), "info");
   });
 
+  it("formats application status badge and tone", () => {
+    assert.deepEqual(applicationStatusBadge({ status: "active", activeRoute: "hr_review" }), {
+      label: "资料齐备·待决定",
+      tone: "info",
+    });
+    assert.deepEqual(applicationStatusBadge({ status: "active", activeRoute: "needs_info" }), {
+      label: "待补材料",
+      tone: "warning",
+    });
+    assert.deepEqual(applicationStatusBadge({ status: "active", activeRoute: null }), {
+      label: "资料待评估",
+      tone: "warning",
+    });
+    assert.deepEqual(applicationStatusBadge({ status: "decided", activeRoute: "needs_info" }), {
+      label: "已决策",
+      tone: "success",
+    });
+    assert.deepEqual(applicationStatusBadge({ status: "withdrawn", activeRoute: "hr_review" }), {
+      label: "已撤回",
+      tone: "danger",
+    });
+    assert.deepEqual(applicationStatusBadge({ status: "mystery" }), {
+      label: "状态待确认",
+      tone: "info",
+    });
+  });
+
   it("formats outbound draft status badge and tone", () => {
     assert.deepEqual(draftStatusBadge({ status: "draft", approvalId: "a1" }), {
+      label: "已审批·待派发",
+      tone: "success",
+    });
+    assert.deepEqual(draftStatusBadge({ status: "draft", approvalDecision: "approved" }), {
       label: "已审批·待派发",
       tone: "success",
     });
@@ -224,6 +298,7 @@ describe("status and result tone mapping", () => {
     assert.deepEqual(draftStatusBadge({ status: "unknown" }), { label: "待核对", tone: "warning" });
     assert.deepEqual(draftStatusBadge({ status: "failed" }), { label: "发送失败", tone: "danger" });
     assert.deepEqual(draftStatusBadge({ status: "draft" }), { label: "草稿", tone: "info" });
+    assert.deepEqual(draftStatusBadge({ status: "unexpected_status" }), { label: "状态待确认", tone: "info" });
   });
 });
 
@@ -247,37 +322,41 @@ describe("import summary and completion checks", () => {
     assert.match(warned.message, /自动筛选状态暂不可用/);
   });
 
-  it("tracks pipeline status completion including empty check threshold", () => {
-    const poll = {};
-    assert.equal(importFinished({ status: "pending" }, poll), false);
-    assert.equal(importFinished({ status: "processed" }, poll), true);
+  it("evaluates pipeline completion purely without mutating inputs and guards missing fields", () => {
+    assert.deepEqual(importFinished(null, 2), { finished: false, emptyChecks: 0 });
+    assert.deepEqual(importFinished(Object.freeze({ status: "pending" }), 0), { finished: false, emptyChecks: 0 });
+    assert.deepEqual(importFinished(Object.freeze({ status: "processed" }), 0), { finished: true, emptyChecks: 0 });
+    assert.deepEqual(importFinished(Object.freeze({ batchStatus: "processed" }), 0), { finished: true, emptyChecks: 0 });
+    assert.deepEqual(importFinished(Object.freeze({ batchStatus: "failed" }), 0), { finished: true, emptyChecks: 0 });
 
-    const idlePipeline = {
+    const idlePipeline = Object.freeze({
       batchStatus: "processed",
-      summary: { tasksQueued: 0, tasksRunning: 0 },
-      items: [{ status: "parsed" }],
-    };
-    assert.equal(importFinished(idlePipeline, poll), false);
-    assert.equal(importFinished(idlePipeline, poll), false);
-    assert.equal(importFinished(idlePipeline, poll), true);
+      summary: Object.freeze({ tasksQueued: 0, tasksRunning: 0 }),
+      items: Object.freeze([Object.freeze({ status: "parsed" })]),
+    });
+    const first = importFinished(idlePipeline, 0);
+    assert.deepEqual(first, { finished: false, emptyChecks: 1 });
+    const second = importFinished(idlePipeline, first.emptyChecks);
+    assert.deepEqual(second, { finished: false, emptyChecks: 2 });
+    const third = importFinished(idlePipeline, second.emptyChecks);
+    assert.deepEqual(third, { finished: true, emptyChecks: 3 });
 
-    const busyPipeline = {
+    const busyPipeline = Object.freeze({
       batchStatus: "processed",
-      summary: { tasksQueued: 1, tasksRunning: 0 },
-      items: [{ status: "parsed", taskStatus: "queued" }],
-    };
-    assert.equal(importFinished(busyPipeline, poll), false);
-    assert.equal(poll.emptyChecks, 0);
+      summary: Object.freeze({ tasksQueued: 1, tasksRunning: 0 }),
+      items: Object.freeze([Object.freeze({ status: "parsed", taskStatus: "queued" })]),
+    });
+    assert.deepEqual(importFinished(busyPipeline, 2), { finished: false, emptyChecks: 0 });
 
-    const donePipeline = {
+    const donePipeline = Object.freeze({
       batchStatus: "processed",
-      summary: { tasksQueued: 0, tasksRunning: 0 },
-      items: [
-        { status: "parsed", taskStatus: "succeeded" },
-        { status: "failed", errorCode: "identity_conflict" },
-      ],
-    };
-    assert.equal(importFinished(donePipeline, poll), true);
+      summary: Object.freeze({ tasksQueued: 0, tasksRunning: 0 }),
+      items: Object.freeze([
+        Object.freeze({ status: "parsed", taskStatus: "succeeded" }),
+        Object.freeze({ status: "failed", errorCode: "identity_conflict" }),
+      ]),
+    });
+    assert.deepEqual(importFinished(donePipeline, 1), { finished: true, emptyChecks: 0 });
   });
 });
 

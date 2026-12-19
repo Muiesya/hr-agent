@@ -39,6 +39,7 @@ export function createBackoffPoller({
   abortOnHide = true,
   pauseOnPageHide = false,
   bindLifecycle = true,
+  onStop = null,
   lifecycle = typeof globalThis.document !== "undefined" ? createBrowserLifecycle() : noopLifecycle(),
   setTimer = (...args) => globalThis.setTimeout(...args),
   clearTimer = (id) => globalThis.clearTimeout(id),
@@ -61,6 +62,7 @@ export function createBackoffPoller({
   let currentStep = null;
   let currentIsValid = null;
   let currentOnTimeout = null;
+  let currentOnError = null;
 
   function clearScheduled() {
     if (timer !== null) {
@@ -69,7 +71,8 @@ export function createBackoffPoller({
     }
   }
 
-  function stop() {
+  function stop({ notify = true } = {}) {
+    const wasActive = active;
     runToken += 1;
     active = false;
     clearScheduled();
@@ -79,6 +82,8 @@ export function createBackoffPoller({
     currentStep = null;
     currentIsValid = null;
     currentOnTimeout = null;
+    currentOnError = null;
+    if (wasActive && notify) onStop?.();
   }
 
   function isCurrent(token) {
@@ -114,7 +119,10 @@ export function createBackoffPoller({
     }
     const signal = signals.length > 1 ? combineSignals(signals) : signals[0];
     const step = currentStep;
+    const onError = currentOnError;
     let keepPolling = false;
+    let failed = false;
+    let stepError;
     try {
       keepPolling = Boolean(await step({
         attempt: attempts,
@@ -122,8 +130,18 @@ export function createBackoffPoller({
         signal,
         isCurrent: () => isCurrent(token),
       }));
+    } catch (error) {
+      failed = true;
+      stepError = error;
     } finally {
       if (controller === stepController) controller = null;
+    }
+    if (failed) {
+      if (isCurrent(token)) {
+        stop();
+        onError?.(stepError);
+      }
+      return;
     }
     if (!isCurrent(token)) return;
     if (keepPolling) {
@@ -133,14 +151,15 @@ export function createBackoffPoller({
     }
   }
 
-  function start(step, { immediate = false, isValid = null, onTimeout = null } = {}) {
-    stop();
+  function start(step, { immediate = false, isValid = null, onTimeout = null, onError = null } = {}) {
+    stop({ notify: false });
     const token = runToken;
     active = true;
     attempts = 0;
     currentStep = step;
     currentIsValid = isValid;
     currentOnTimeout = onTimeout;
+    currentOnError = onError;
     if (!isCurrent(token)) {
       stop();
       return;
@@ -215,18 +234,23 @@ export function createPollRegistry({
 
   function claim(kind, overrides = {}) {
     stop(kind);
+    const entry = { poller: null };
+    const isOwned = () => channels.get(kind) === entry;
     const poller = createBackoffPoller({
       ...pollerOptions,
       ...overrides,
       lifecycle,
       bindLifecycle: false,
+      onStop: () => {
+        if (isOwned()) channels.delete(kind);
+        overrides.onStop?.();
+      },
     });
-    const entry = { poller };
+    entry.poller = poller;
     channels.set(kind, entry);
-    const isOwned = () => channels.get(kind) === entry;
     return {
       isOwned,
-      start(step, { immediate = false, isValid = null, onTimeout = null } = {}) {
+      start(step, { immediate = false, isValid = null, onTimeout = null, onError = null } = {}) {
         if (!isOwned()) return;
         return poller.start(step, {
           immediate,
@@ -235,6 +259,7 @@ export function createPollRegistry({
             if (isOwned()) channels.delete(kind);
             onTimeout?.();
           },
+          onError,
         });
       },
       stop() {
@@ -255,5 +280,12 @@ export function createPollRegistry({
     while (unsubscribers.length) unsubscribers.pop()();
   }
 
-  return { claim, stop, stopAll, dispose };
+  return {
+    claim,
+    stop,
+    stopAll,
+    dispose,
+    has: (kind) => channels.has(kind),
+    size: () => channels.size,
+  };
 }

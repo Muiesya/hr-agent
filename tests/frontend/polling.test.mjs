@@ -209,6 +209,123 @@ describe("createBackoffPoller", () => {
     poller.dispose();
     assert.deepEqual(fake.listenerCounts(), { vis: 0, hide: 0, show: 0 });
   });
+
+  it("stops cleanly on synchronous or asynchronous step errors and never resurrects on visibilitychange", async () => {
+    const scheduler = createFakeScheduler();
+    const fake = createFakeLifecycle();
+    const errors = [];
+    const poller = createBackoffPoller({
+      timeoutMs: 0,
+      lifecycle: fake.lifecycle,
+      setTimer: scheduler.setTimer,
+      clearTimer: scheduler.clearTimer,
+    });
+
+    // Scheduled synchronous throw
+    poller.start(() => {
+      throw new Error("sync boom");
+    }, { onError: (error) => errors.push(error.message) });
+    await scheduler.runNext();
+    assert.equal(poller.isActive(), false);
+    assert.equal(scheduler.pendingCount(), 0);
+    assert.deepEqual(errors, ["sync boom"]);
+    fake.setHidden(true);
+    fake.setHidden(false);
+    assert.equal(scheduler.pendingCount(), 0);
+    assert.equal(poller.isActive(), false);
+
+    // Scheduled asynchronous rejection
+    poller.start(async () => {
+      await Promise.resolve();
+      throw new Error("async boom");
+    }, { onError: (error) => errors.push(error.message) });
+    await scheduler.runNext();
+    assert.equal(poller.isActive(), false);
+    assert.equal(scheduler.pendingCount(), 0);
+    assert.deepEqual(errors, ["sync boom", "async boom"]);
+    fake.setHidden(true);
+    fake.setHidden(false);
+    assert.equal(scheduler.pendingCount(), 0);
+
+    // Immediate rejection
+    await poller.start(async () => {
+      throw new Error("immediate boom");
+    }, { immediate: true, onError: (error) => errors.push(error.message) });
+    assert.equal(poller.isActive(), false);
+    assert.equal(scheduler.pendingCount(), 0);
+    assert.deepEqual(errors, ["sync boom", "async boom", "immediate boom"]);
+    poller.dispose();
+  });
+
+  it("pauses on pagehide and resumes after pageshow when pauseOnPageHide is enabled", async () => {
+    const scheduler = createFakeScheduler();
+    const fake = createFakeLifecycle();
+    let ticks = 0;
+    const poller = createBackoffPoller({
+      delays: [1000, 2000],
+      timeoutMs: 0,
+      abortOnHide: false,
+      pauseOnPageHide: true,
+      lifecycle: fake.lifecycle,
+      setTimer: scheduler.setTimer,
+      clearTimer: scheduler.clearTimer,
+    });
+
+    await poller.start(async () => {
+      ticks += 1;
+      return true;
+    }, { immediate: true });
+    assert.equal(ticks, 1);
+    assert.equal(scheduler.pendingCount(), 1);
+
+    fake.emitPageHide();
+    assert.equal(scheduler.pendingCount(), 0);
+    assert.equal(poller.isActive(), true);
+    fake.setHidden(false);
+    assert.equal(scheduler.pendingCount(), 0);
+
+    fake.emitPageShow();
+    fake.setHidden(false);
+    assert.equal(scheduler.pendingCount(), 1);
+    await scheduler.runNext();
+    assert.equal(ticks, 2);
+    poller.dispose();
+  });
+
+  it("combines abort controller signal with timeout signal when timeoutMs > 0", async () => {
+    const scheduler = createFakeScheduler();
+    const fake = createFakeLifecycle();
+    const timeoutController = new AbortController();
+    let requestedTimeoutMs = null;
+    let combinedCount = 0;
+    let receivedSignal = null;
+    const poller = createBackoffPoller({
+      timeoutMs: 15000,
+      lifecycle: fake.lifecycle,
+      setTimer: scheduler.setTimer,
+      clearTimer: scheduler.clearTimer,
+      createTimeoutSignal: (ms) => {
+        requestedTimeoutMs = ms;
+        return timeoutController.signal;
+      },
+      combineSignals: (signals) => {
+        combinedCount = signals.length;
+        return AbortSignal.any(signals);
+      },
+    });
+
+    poller.start(async ({ signal }) => {
+      receivedSignal = signal;
+      return false;
+    });
+    await scheduler.runNext();
+    assert.equal(requestedTimeoutMs, 15000);
+    assert.equal(combinedCount, 2);
+    assert.equal(receivedSignal.aborted, false);
+    timeoutController.abort();
+    assert.equal(receivedSignal.aborted, true);
+    poller.dispose();
+  });
 });
 
 describe("createPollRegistry", () => {
@@ -238,13 +355,59 @@ describe("createPollRegistry", () => {
     const evalChannel = registry.claim("评估");
     evalChannel.start(async () => true);
     assert.equal(scheduler.pendingCount(), 2);
+    assert.equal(registry.size(), 2);
 
     fake.emitPageHide();
     assert.equal(scheduler.pendingCount(), 0);
+    assert.equal(registry.size(), 0);
     assert.equal(firstRan, false);
     assert.equal(secondRuns, 0);
 
     registry.dispose();
     assert.deepEqual(fake.listenerCounts(), { vis: 0, hide: 0, show: 0 });
+  });
+
+  it("removes channels on normal stop or error and broadcasts visibilitychange to all active channels", async () => {
+    const scheduler = createFakeScheduler();
+    const fake = createFakeLifecycle();
+    const registry = createPollRegistry({
+      lifecycle: fake.lifecycle,
+      pollerOptions: {
+        timeoutMs: 0,
+        setTimer: scheduler.setTimer,
+        clearTimer: scheduler.clearTimer,
+      },
+    });
+
+    const doneChannel = registry.claim("评估");
+    doneChannel.start(async () => false);
+    assert.equal(registry.has("评估"), true);
+    await scheduler.runNext();
+    assert.equal(registry.has("评估"), false);
+    assert.equal(registry.size(), 0);
+
+    const errChannel = registry.claim("简历");
+    const seenErrors = [];
+    errChannel.start(async () => { throw new Error("poll failed"); }, {
+      onError: (err) => seenErrors.push(err.message),
+    });
+    await scheduler.runNext();
+    assert.deepEqual(seenErrors, ["poll failed"]);
+    assert.equal(registry.has("简历"), false);
+    assert.equal(registry.size(), 0);
+
+    const chA = registry.claim("简历");
+    const chB = registry.claim("评估");
+    chA.start(async () => true);
+    chB.start(async () => true);
+    assert.equal(scheduler.pendingCount(), 2);
+
+    fake.setHidden(true);
+    assert.equal(scheduler.pendingCount(), 0);
+    fake.setHidden(false);
+    assert.equal(scheduler.pendingCount(), 2);
+
+    registry.dispose();
+    assert.equal(registry.size(), 0);
   });
 });

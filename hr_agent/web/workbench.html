@@ -155,6 +155,44 @@
                 <button type="submit" class="outline">提交合并复核</button>
               </form>
             </details>
+            <details class="workbench-detail aigc-panel" id="aigc-kit-panel">
+              <summary>AI 面试题包生成</summary>
+              <div class="panel-form aigc-form">
+                <div class="field-grid">
+                  <div class="field-group">
+                    <label for="aigc-kit-count">题量（3–10 题）</label>
+                    <input id="aigc-kit-count" type="number" min="3" max="10" value="6">
+                  </div>
+                  <div class="field-group">
+                    <label for="aigc-kit-difficulty">题目难度</label>
+                    <select id="aigc-kit-difficulty">
+                      <option value="junior">基础考察</option>
+                      <option value="standard" selected>标准深度</option>
+                      <option value="hard">高阶挑战</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="field-group">
+                  <label for="aigc-kit-focus">重点考察方向（选填，逗号或换行分隔）</label>
+                  <input id="aigc-kit-focus" maxlength="300" placeholder="例如：硬条件核实、系统设计、工程落地">
+                </div>
+                <div class="field-group">
+                  <label class="checkbox" for="aigc-kit-bind-candidate">
+                    <input id="aigc-kit-bind-candidate" type="checkbox" disabled>
+                    关联当前候选人证据
+                  </label>
+                  <p id="aigc-kit-bind-hint" class="field-hint">选择右侧候选人后可勾选，基于其评估证据生成针对性追问。</p>
+                </div>
+                <div class="actions">
+                  <button id="aigc-kit-generate" type="button" class="outline">生成面试题包</button>
+                  <button id="aigc-kit-stop" type="button" class="outline" hidden>停止生成</button>
+                  <button id="aigc-kit-copy" type="button" class="outline" disabled>复制 Markdown</button>
+                </div>
+                <div id="aigc-kit-badges" class="aigc-badges" aria-live="polite" hidden></div>
+                <p id="aigc-kit-error" class="notice" role="alert" data-error hidden></p>
+                <div id="aigc-kit-output" class="aigc-output" aria-live="polite"></div>
+              </div>
+            </details>
           </section>
           <aside id="candidate-panel" class="surface" aria-label="候选人详情" hidden>
             <div class="section-title">
@@ -193,6 +231,36 @@
               <select id="evaluation-select"></select>
             </div>
             <div id="evaluation" class="evidence-grid"></div>
+            <details class="workbench-detail aigc-panel" id="aigc-report-panel">
+              <summary>AI 候选人评估报告（含证据回溯）</summary>
+              <div class="panel-form aigc-form">
+                <p id="aigc-report-hint" class="field-hint" hidden></p>
+                <div class="field-grid">
+                  <div class="field-group">
+                    <label for="aigc-report-audience">报告读者对象</label>
+                    <select id="aigc-report-audience">
+                      <option value="hr">HR 复核摘要</option>
+                      <option value="hiring_manager" selected>用人经理评审</option>
+                      <option value="executive">业务负责人速览</option>
+                    </select>
+                  </div>
+                  <div class="field-group aigc-checkbox-align">
+                    <label class="checkbox" for="aigc-report-followups">
+                      <input id="aigc-report-followups" type="checkbox" checked>
+                      附带建议面试追问
+                    </label>
+                  </div>
+                </div>
+                <div class="actions">
+                  <button id="aigc-report-generate" type="button" class="outline">生成评估报告</button>
+                  <button id="aigc-report-stop" type="button" class="outline" hidden>停止生成</button>
+                  <button id="aigc-report-copy" type="button" class="outline" disabled>复制 Markdown</button>
+                </div>
+                <div id="aigc-report-badges" class="aigc-badges" aria-live="polite" hidden></div>
+                <p id="aigc-report-error" class="notice" role="alert" data-error hidden></p>
+                <div id="aigc-report-output" class="aigc-output" aria-live="polite"></div>
+              </div>
+            </details>
             <div class="decision-grid">
               <form id="decision-form" aria-labelledby="decision-title">
                 <h3 id="decision-title">面试决定</h3>
@@ -365,6 +433,51 @@
             <input id="job-form-openings" name="openings" type="number" value="1" min="1" max="1000" required>
           </div>
         </fieldset>
+        <details class="workbench-detail aigc-panel" id="aigc-jd-panel">
+          <summary>AI 流式生成岗位 JD 与筛选规则</summary>
+          <div class="panel-form aigc-form">
+            <div class="field-group">
+              <label for="aigc-jd-title-hint">AI 目标方向（留空时沿用上方标题）</label>
+              <input id="aigc-jd-title-hint" maxlength="160" placeholder="例如：AI 应用开发实习生">
+            </div>
+            <div class="field-group">
+              <label for="aigc-jd-keywords">核心技能/关键词（逗号或换行分隔）</label>
+              <textarea id="aigc-jd-keywords" rows="2" maxlength="600" placeholder="例如：Python, FastAPI, SSE 流式输出, 评测基准"></textarea>
+            </div>
+            <div class="field-grid">
+              <div class="field-group">
+                <label for="aigc-jd-level">目标职级</label>
+                <select id="aigc-jd-level">
+                  <option value="intern">实习生</option>
+                  <option value="junior">初级</option>
+                  <option value="mid" selected>中级</option>
+                  <option value="senior">高级</option>
+                  <option value="lead">负责人</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label for="aigc-jd-tone">文案风格</label>
+                <select id="aigc-jd-tone">
+                  <option value="professional" selected>专业严谨</option>
+                  <option value="concise">简洁高效</option>
+                  <option value="energetic">活力吸引</option>
+                </select>
+              </div>
+            </div>
+            <div class="field-group">
+              <label for="aigc-jd-notes">补充业务背景（选填）</label>
+              <textarea id="aigc-jd-notes" rows="2" maxlength="1000" placeholder="例如：偏重工程落地与自动化测试，严禁包含歧视性条件"></textarea>
+            </div>
+            <div class="actions">
+              <button id="aigc-jd-generate" type="button" class="outline">AI 流式生成 JD</button>
+              <button id="aigc-jd-stop" type="button" class="outline" hidden>停止生成</button>
+              <button id="aigc-jd-apply" type="button" class="outline" disabled>一键填入草稿表单</button>
+            </div>
+            <div id="aigc-jd-badges" class="aigc-badges" aria-live="polite" hidden></div>
+            <p id="aigc-jd-error" class="notice" role="alert" data-error hidden></p>
+            <div id="aigc-jd-output" class="aigc-output" aria-live="polite"></div>
+          </div>
+        </details>
         <fieldset>
           <legend>薪资范围（选填）</legend>
           <div class="field-grid">

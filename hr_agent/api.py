@@ -93,7 +93,7 @@ class RangeAwareGZipMiddleware(GZipMiddleware):
                     if (
                         message["status"] == 206
                         or disposition == "attachment"
-                        or media_type in {"application/pdf", "application/zip"}
+                        or media_type in {"application/pdf", "application/zip", "text/event-stream"}
                         or media_type.startswith(("application/vnd.openxmlformats-officedocument.", "image/"))
                     ):
                         send_response = send
@@ -115,7 +115,7 @@ class RangeAwareGZipMiddleware(GZipMiddleware):
 
 
 def create_app(service, tokens, evaluation=None, routing=None, hr_review=None, communications=None, jobs=None, *, erasure=None, admin=None,
-               auto_pipeline=None, sessions=None):
+               auto_pipeline=None, sessions=None, aigc=None):
     @asynccontextmanager
     async def lifespan(app):
         auto_pipeline.start()
@@ -265,6 +265,14 @@ def create_app(service, tokens, evaluation=None, routing=None, hr_review=None, c
         )
         return result
 
+    if aigc is None and service is not None and jobs is not None:
+        from .aigc import AIGCService
+
+        aigc = AIGCService(service, evaluation=evaluation, jobs=jobs)
+    if aigc is not None:
+        from .aigc_api import install_aigc_routes
+
+        install_aigc_routes(app, aigc, hr_actor)
     if evaluation is not None:
         from .evaluation_api import install_evaluation_routes
 

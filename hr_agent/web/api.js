@@ -1,4 +1,4 @@
-import { api, command } from "./client.js";
+import { api, buildApiError, command } from "./client.js";
 
 /**
  * @typedef {object} WorkbenchConnection
@@ -313,6 +313,71 @@ export function taskTransitionsPath(orgRoot, taskId) {
   return taskPath(orgRoot, taskId) + "/transitions";
 }
 
+export function aigcJdDraftsPath(orgRoot) {
+  return orgRoot + "/aigc/jd-drafts";
+}
+
+export function jobAigcInterviewKitsPath(orgRoot, jobId) {
+  return jobPath(orgRoot, jobId) + "/aigc/interview-kits";
+}
+
+export function applicationAigcAssessmentReportsPath(orgRoot, applicationId) {
+  return applicationPath(orgRoot, applicationId) + "/aigc/assessment-reports";
+}
+
+export function parseSseFrames(buffer) {
+  const normalized = buffer.replace(/\r\n/g, "\n");
+  const frames = [];
+  let start = 0;
+  while (true) {
+    const boundary = normalized.indexOf("\n\n", start);
+    if (boundary === -1) break;
+    const block = normalized.slice(start, boundary);
+    start = boundary + 2;
+    if (!block.trim()) continue;
+    let event = "message";
+    const dataLines = [];
+    for (const line of block.split("\n")) {
+      if (!line || line.startsWith(":")) continue;
+      if (line.startsWith("event:")) event = line.slice(6).trim();
+      else if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
+    }
+    if (!dataLines.length) continue;
+    const raw = dataLines.join("\n");
+    let data;
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      data = raw;
+    }
+    frames.push({ event, data });
+  }
+  return { frames, remainder: normalized.slice(start) };
+}
+
+export async function consumeSseStream(body, onEvent) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parsed = parseSseFrames(buffer);
+      buffer = parsed.remainder;
+      for (const frame of parsed.frames) onEvent(frame);
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      const parsed = parseSseFrames(buffer + "\n\n");
+      for (const frame of parsed.frames) onEvent(frame);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 /**
  * Create an authenticated workbench request client backed by client.js `api()`.
  * @param {{ getSession: () => WorkbenchConnection|null|undefined, onUnauthorized: () => void, origin?: string }} config
@@ -344,5 +409,77 @@ export function createWorkbenchClient({ getSession, onUnauthorized, origin } = {
     return request(connection, path, { method: "POST", data, key: command() });
   }
 
-  return { authenticated, request, post };
+  function streamPost(connection, path, data, { signal, onEvent, key } = {}) {
+    const resolved = sameOrigin(path, origin ?? location.origin);
+    return authenticated(connection, async () => {
+      const headers = new Headers();
+      if (connection.token) headers.set("Authorization", "Bearer " + connection.token);
+      else if (connection.csrfToken) headers.set("X-CSRF-Token", connection.csrfToken);
+      headers.set("Idempotency-Key", key || command());
+      headers.set("Content-Type", "application/json");
+      headers.set("Accept", "text/event-stream");
+      const response = await fetch(resolved, {
+        method: "POST",
+        headers,
+        signal,
+        body: JSON.stringify(data),
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      const headerRequestId = response.headers?.get?.("X-Request-Id") || undefined;
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}));
+        const detail = result && typeof result.error === "object" && result.error !== null ? result.error : null;
+        throw buildApiError({
+          status: response.status,
+          code: typeof detail?.code === "string" ? detail.code : undefined,
+          requestId: typeof detail?.requestId === "string" ? detail.requestId : headerRequestId,
+          retryable: typeof detail?.retryable === "boolean" ? detail.retryable : undefined,
+          retryAfter: response.headers?.get?.("Retry-After") || undefined,
+        });
+      }
+      const outcome = {
+        requestId: headerRequestId,
+        meta: null,
+        deltas: [],
+        structured: null,
+        moderation: null,
+        done: null,
+      };
+      let streamError = null;
+      const handleFrame = (frame) => {
+        if (frame.event === "meta") {
+          outcome.meta = frame.data;
+          if (frame.data?.requestId) outcome.requestId = frame.data.requestId;
+        } else if (frame.event === "delta") {
+          outcome.deltas.push(frame.data);
+        } else if (frame.event === "structured") {
+          outcome.structured = frame.data;
+        } else if (frame.event === "moderation") {
+          outcome.moderation = frame.data;
+        } else if (frame.event === "done") {
+          outcome.done = frame.data;
+          if (frame.data?.requestId) outcome.requestId = frame.data.requestId;
+        } else if (frame.event === "error") {
+          streamError = buildApiError({
+            status: 200,
+            code: typeof frame.data?.code === "string" ? frame.data.code : undefined,
+            requestId: typeof frame.data?.requestId === "string" ? frame.data.requestId : outcome.requestId,
+            retryable: typeof frame.data?.retryable === "boolean" ? frame.data.retryable : undefined,
+          });
+        }
+        onEvent?.(frame, outcome);
+      };
+      if (response.body) {
+        await consumeSseStream(response.body, handleFrame);
+      } else {
+        const text = await response.text();
+        for (const frame of parseSseFrames(text + "\n\n").frames) handleFrame(frame);
+      }
+      if (streamError) throw streamError;
+      return outcome;
+    });
+  }
+
+  return { authenticated, request, post, streamPost };
 }

@@ -27,7 +27,36 @@ const messages = {
   communication_account_exists: "该发件账号已存在，请勿重复创建。",
   retention_candidate_ineligible: "该候选人当前不符合数据清理条件。",
   invalid_signature: "请求签名校验失败，请检查签名配置后重试。",
+  aigc_input_blocked: "输入内容触发合规或安全校验，请修改后重试。",
+  aigc_output_blocked: "生成结果未通过内容安全审核，请调整参数后重试。",
+  aigc_schema_invalid: "生成结果格式异常，请稍后重试。",
+  rate_limited: "生成请求过于频繁，请稍后再试。",
+  provider_unavailable: "AI 生成服务暂不可用，请稍后重试。",
 };
+
+export function messageForCode(code, requestId) {
+  const trace = formatTraceId(requestId);
+  const known = code !== undefined && Object.hasOwn(messages, code);
+  if (known) return messages[code];
+  return "操作未完成，请刷新或稍后重试。" + (trace ? "（追踪号 " + trace + "）" : "");
+}
+
+export function formatErrorWithTrace(error) {
+  const base = error?.message || "操作未完成，请刷新或稍后重试。";
+  const trace = formatTraceId(error?.requestId);
+  if (!trace || base.includes("追踪号 " + trace)) return base;
+  return base + "（追踪号 " + trace + "）";
+}
+
+export function buildApiError({ status, code, requestId, retryable, retryAfter } = {}) {
+  const error = Error(messageForCode(code, requestId));
+  error.status = status;
+  error.code = code;
+  error.requestId = requestId;
+  error.retryable = retryable;
+  if (retryAfter !== undefined) error.retryAfter = retryAfter;
+  return error;
+}
 
 export function formatTraceId(requestId) {
   if (typeof requestId !== "string") return "";
@@ -137,19 +166,12 @@ export async function api(path, token, { method = "GET", data, key, contentType,
     const result = await response.json().catch(() => ({}));
     const detail = result && typeof result.error === "object" && result.error !== null ? result.error : null;
     const code = typeof detail?.code === "string" ? detail.code : undefined;
-    const requestId = typeof detail?.requestId === "string" ? detail.requestId : undefined;
+    const requestId = typeof detail?.requestId === "string"
+      ? detail.requestId
+      : (response.headers?.get?.("X-Request-Id") || undefined);
     const retryable = typeof detail?.retryable === "boolean" ? detail.retryable : undefined;
-    const trace = formatTraceId(requestId);
-    const known = code !== undefined && Object.hasOwn(messages, code);
-    const message = known
-      ? messages[code]
-      : "操作未完成，请刷新或稍后重试。" + (trace ? "（追踪号 " + trace + "）" : "");
-    const error = Error(message);
-    error.status = response.status;
-    error.code = code;
-    error.requestId = requestId;
-    error.retryable = retryable;
-    throw error;
+    const retryAfter = response.headers?.get?.("Retry-After") || undefined;
+    throw buildApiError({ status: response.status, code, requestId, retryable, retryAfter });
   }
   if (response.status === 204) return null;
   return response.json();

@@ -42,7 +42,7 @@ def build_sessions(intake, tokens):
         return SessionService(intake, tokens, int(ttl), flag("HR_AGENT_SESSION_COOKIE_SECURE", "1"))
 
 
-def application():
+def application(*, aigc=None):
     intake = build_service()
     tokens = TokenCodec(os.environ["HR_AGENT_INTAKE_SIGNING_KEY"].encode())
     jobs = JobService(intake, tokens, os.getenv("HR_AGENT_PRIVACY_VERSION", "pilot-v1"),
@@ -61,7 +61,7 @@ def application():
         pipeline = AutoPipeline(intake, evaluation, routing, poll_seconds=int(poll), bootstrap_orgs=map(int, orgs))
     return create_app(intake, tokens, evaluation, routing, HRReviewService(intake),
                       build_mail(intake), jobs, erasure=ErasureService(intake), admin=admin, auto_pipeline=pipeline,
-                      sessions=build_sessions(intake, tokens))
+                      sessions=build_sessions(intake, tokens), aigc=aigc)
 
 
 def build_mail(intake):

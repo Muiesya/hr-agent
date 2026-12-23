@@ -2310,3 +2310,74 @@ fieldset > button, .editor-row > button, .assessment > button, .workbench-detail
 .dialog-body { display: grid; gap: var(--space-4); overflow-y: auto; padding: var(--space-4); }
 .dialog-footer-wrap { border-top: 1px solid var(--border-subtle); }
 .dialog-footer-wrap .dialog-footer { padding: 0; border: 0; }
+
+/* ── AIGC Streaming Panels (D2) ──────────────────────────────────────────── */
+.aigc-panel { min-width: 0; }
+.aigc-form { display: grid; gap: var(--space-3); min-width: 0; }
+.aigc-checkbox-align { align-self: end; padding-bottom: var(--space-1); }
+.aigc-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.aigc-trace { font-family: var(--font-mono); font-size: var(--text-xs); }
+.aigc-meta-text {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.aigc-output { display: grid; gap: var(--space-3); min-width: 0; }
+.aigc-stream-box,
+.aigc-summary-box {
+  padding: var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.aigc-stream-box p,
+.aigc-summary-box p,
+.aigc-summary-box h4,
+.aigc-card h4,
+.aigc-card p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.aigc-card { display: grid; gap: var(--space-2); min-width: 0; }
+.aigc-group { display: grid; gap: var(--space-2); min-width: 0; }
+.aigc-subheading {
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.aigc-list {
+  margin: 0;
+  padding-left: var(--space-5);
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.aigc-quote {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--border-strong);
+  background: var(--bg-subtle);
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.aigc-sr-copy {
+  position: fixed;
+  top: -9999px;
+  left: -9999px;
+  opacity: 0;
+}
+@media (max-width: 768px) {
+  .aigc-panel .field-grid { grid-template-columns: minmax(0, 1fr); }
+  .aigc-panel .actions { flex-wrap: wrap; }
+}

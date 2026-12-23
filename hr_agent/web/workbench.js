@@ -1,4 +1,5 @@
 import { api, byId, formatTraceId, node, notice, onSubmit, skeletonStack, statusPill, svgIcon, uploadFiles } from "./client.js";
+import { createAigcWorkbench } from "./aigc.js";
 import { createPollRegistry } from "./polling.js";
 import { createMountedRuleEditor, createRuleEditor } from "./rule-editor.js";
 import {
@@ -101,7 +102,7 @@ function emptyCard(headline, subcopy = "", cta = null) {
   return box;
 }
 
-const { authenticated, request, post } = createWorkbenchClient({
+const { authenticated, request, post, streamPost } = createWorkbenchClient({
   getSession: () => session,
   onUnauthorized: () => {
     resetWorkbench();
@@ -333,6 +334,7 @@ async function selectJob(connection, id, { refreshJobs = false } = {}) {
   byId("recommend").disabled = closed || !work.currentVersion;
   byId("recommend").title = closed ? "岗位已关闭" : work.currentVersion ? "" : "请先发布岗位";
   byId("edit-job").disabled = work.status === "closed";
+  aigc.syncJob(work);
   const synced = !refreshJobs && syncJobSelection(work);
   const tasks = [loadCandidates(work), loadOpenAudit(work)];
   if (!synced) tasks.unshift(loadJobs(connection));
@@ -487,6 +489,7 @@ async function selectCandidate(work, id, preferredRun = null, { refreshList = fa
     byId("verification-panel").open = false;
     for (const form of ["review-form", "decision-form", "manual-evidence-form", "routing-form", "thread-form"]) byId(form).reset();
     byId("revision-inputs").hidden = true;
+    aigc.syncCandidate(null);
   }
   try {
     const root = work.session.root;
@@ -521,6 +524,7 @@ async function selectCandidate(work, id, preferredRun = null, { refreshList = fa
     renderEvaluation(state);
     renderRouting(state);
     renderVerification(state);
+    aigc.syncCandidate(state);
     if (scrollToDetail && matchMedia("(max-width: 1024px)").matches) {
       panel.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
       byId("candidate-name").focus({ preventScroll: true });
@@ -1106,6 +1110,7 @@ byId("logout").addEventListener("click", async (event) => {
 
 function resetWorkbench() {
   stopPolling();
+  aigc.abortAll();
   closeEvidence(false);
   if (byId("confirm-dialog").open) finishConfirm(false);
   if (templateDialog.open) closeTemplate();
@@ -1406,6 +1411,7 @@ templateSelect.addEventListener("change", async () => {
 });
 byId("job-dialog").addEventListener("close", () => {
   if (byId("job-dialog").open) return;
+  aigc.resetJdDialog(null);
   editor = null;
   templateList.replaceChildren();
   byId("template-manager").open = false;
@@ -1429,6 +1435,7 @@ function openJobDialog(work = null) {
     form.elements.salaryMin.value = details.salaryRange?.min ?? "";
     form.elements.salaryMax.value = details.salaryRange?.max ?? "";
   }
+  aigc.resetJdDialog(work);
   byId("job-error").hidden = true;
   jobRuleEditor.updateWeight();
   byId("job-dialog").showModal();
@@ -1463,7 +1470,7 @@ byId("template-name").addEventListener("invalid", (event) => {
 });
 byId("template-name").addEventListener("input", (event) => event.target.removeAttribute("aria-invalid"));
 byId("job-form").addEventListener("input", (event) => {
-  if (!editor) return;
+  if (!editor || event.target?.closest?.("#aigc-jd-panel")) return;
   if (event.target?.matches?.("[data-field], [name=preferred], [name=bonus]")) editor.rulesDirty = true;
   editor.dirty = true;
 });
@@ -1728,6 +1735,7 @@ byId("evaluation-select").addEventListener("change", () => runAction(async () =>
   if (state !== candidate || stamp !== state.evalLoad) return;
   state.evaluation = evaluation;
   renderEvaluation(state);
+  aigc.syncCandidate(state);
 }));
 bindButton("evaluate", async () => {
   const state = candidate;
@@ -1869,4 +1877,31 @@ onSubmit(byId("thread-form"), async (data) => {
   await createThread(state, data);
   await Promise.all([loadMail(state), loadOpenAudit(state.work)]);
   notice("已开始邮件沟通。", false, "success");
+});
+
+const aigc = createAigcWorkbench({
+  streamPost,
+  getSession: () => session,
+  getJob: () => job,
+  getCandidate: () => candidate,
+  getJobEditor: () => editor,
+  applyJdDraft: (data) => {
+    const form = byId("job-form");
+    if (data.title) form.elements.title.value = data.title;
+    if (data.jd) form.elements.jd.value = data.jd;
+    if (data.salaryHint) {
+      form.elements.salaryMin.value = data.salaryHint.min ?? "";
+      form.elements.salaryMax.value = data.salaryHint.max ?? "";
+    }
+    fillRules({ requirements: data.requirements || [], dimensions: data.dimensions || [] });
+    if (editor) {
+      editor.dirty = true;
+      editor.rulesDirty = true;
+    }
+    jobRuleEditor.updateWeight();
+  },
+  openEvidence: (state, id, trigger, highlightTerms) => {
+    runAction(() => revealEvidence(state, id, trigger, highlightTerms));
+  },
+  notice,
 });

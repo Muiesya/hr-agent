@@ -116,7 +116,7 @@ def test_asset_cache_policy_and_etag_revalidation(client):
     assert client.get("/assets/workbench.html").headers["Cache-Control"] == "no-store"
 
 
-@pytest.mark.parametrize("name", ["client.js", "domain.js", "api.js", "polling.js", "rule-editor.js"])
+@pytest.mark.parametrize("name", ["client.js", "domain.js", "api.js", "polling.js", "rule-editor.js", "aigc.js"])
 def test_esm_submodules_serve_with_no_cache_and_etag_304(client, name):
     content = (web_views.WEB / name).read_bytes()
     response = client.get(f"/assets/{name}", headers={"Accept-Encoding": "gzip"})
